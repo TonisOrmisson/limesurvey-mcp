@@ -269,7 +269,7 @@ server.tool(
     fromResponseId: z.number().optional().describe("Optional: Export from this response ID"),
     toResponseId: z.number().optional().describe("Optional: Export up to this response ID"),
     fields: z.array(z.string()).optional().describe("Optional: Array of field names to export"),
-    additionalOptions: z.record(z.any()).optional().describe("Optional: Additional options for export formatting"),
+    additionalOptions: z.record(z.string(), z.any()).optional().describe("Optional: Additional options for export formatting"),
     decodeOutput: z.boolean().default(true).describe("Whether to decode the base64 output for text formats")
   },
   exportResponsesHandler
@@ -285,7 +285,7 @@ server.tool(
   "Adds a response to a survey",
   {
     surveyId: z.string().describe("Survey ID"),
-    responseData: z.record(z.any()).describe("Response data as key/value map")
+    responseData: z.record(z.string(), z.any()).describe("Response data as key/value map")
   },
   async ({ surveyId, responseData }) => {
     const readonly = ensureWriteAllowed('addResponse');
@@ -318,7 +318,7 @@ server.tool(
   {
     surveyId: z.string().describe("Survey ID"),
     responseId: z.string().describe("Response ID"),
-    responseData: z.record(z.any()).describe("Fields to update")
+    responseData: z.record(z.string(), z.any()).describe("Fields to update")
   },
   async ({ surveyId, responseId, responseData }) => {
     const readonly = ensureWriteAllowed('updateResponse');

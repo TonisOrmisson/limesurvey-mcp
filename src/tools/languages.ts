@@ -100,7 +100,7 @@ server.tool(
       .optional()
       .describe('Language code; omit to target the base language'),
     localeData: z
-      .record(z.any())
+      .record(z.string(), z.any())
       .describe(
         'Locale fields to update (e.g. surveyls_title, surveyls_description, surveyls_welcometext, etc.)'
       )

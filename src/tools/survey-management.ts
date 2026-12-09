@@ -174,7 +174,7 @@ server.tool(
   {
     surveyId: z.string().describe('Survey ID whose properties to update'),
     properties: z
-      .record(z.any())
+      .record(z.string(), z.any())
       .describe(
         'Survey fields to update (see Survey attributes; sid/active/language/additional_languages and some fields on active surveys are restricted by LS)'
       )

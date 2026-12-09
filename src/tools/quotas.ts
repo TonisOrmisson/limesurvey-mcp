@@ -112,7 +112,7 @@ server.tool(
   {
     quotaId: z.string().describe('The ID of the quota to update'),
     properties: z
-      .record(z.any())
+      .record(z.string(), z.any())
       .describe(
         'Quota fields to update (e.g. name, limit, active, action, message, url, url_description, url_icon)'
       )

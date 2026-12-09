@@ -143,7 +143,7 @@ server.tool(
   {
     groupId: z.union([z.string(), z.number()]).describe('The ID of the question group'),
     properties: z
-      .record(z.any())
+      .record(z.string(), z.any())
       .describe(
         'Group fields to update (see QuestionGroup attributes; sid/gid cannot be changed)'
       )

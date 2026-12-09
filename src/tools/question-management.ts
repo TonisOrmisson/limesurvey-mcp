@@ -183,7 +183,7 @@ server.tool(
   {
     questionId: z.union([z.string(), z.number()]).describe('The ID of the question'),
     properties: z
-      .record(z.any())
+      .record(z.string(), z.any())
       .describe(
         'Fields to update: commonly `question` (stem HTML), `help`. Ranking/list types: parent carries the stem; rank items and list choices are often separate rows (subquestions/answers)—inspect with listQuestions + getQuestionProperties before editing.'
       ),

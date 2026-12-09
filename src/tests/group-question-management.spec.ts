@@ -17,7 +17,7 @@ async function loadManagementModules() {
     string,
     {
       inputSchema: { parse: (input: unknown) => any };
-      callback: (input: any) => Promise<any>;
+      handler: (input: any) => Promise<any>;
     }
   >;
 
@@ -41,7 +41,7 @@ test('group/question management tools mark RC2 status payloads as errors', async
   api.deleteQuestion = async () => statusPayload;
 
   try {
-    const addGroupResult = await tools.addGroup.callback({
+    const addGroupResult = await tools.addGroup.handler({
       surveyId: 1,
       title: 'Group A',
       description: ''
@@ -50,7 +50,7 @@ test('group/question management tools mark RC2 status payloads as errors', async
     assert.match(addGroupResult.content[0].text, /No permission/);
     assert.deepEqual(JSON.parse(addGroupResult.content[1].text), statusPayload);
 
-    const deleteGroupResult = await tools.deleteGroup.callback({
+    const deleteGroupResult = await tools.deleteGroup.handler({
       surveyId: 1,
       groupId: 2,
       confirmDeletion: true
@@ -59,7 +59,7 @@ test('group/question management tools mark RC2 status payloads as errors', async
     assert.match(deleteGroupResult.content[0].text, /No permission/);
     assert.deepEqual(JSON.parse(deleteGroupResult.content[1].text), statusPayload);
 
-    const importQuestionResult = await tools.importQuestion.callback({
+    const importQuestionResult = await tools.importQuestion.handler({
       surveyId: 1,
       groupId: 2,
       importData: 'Zg==',
@@ -70,7 +70,7 @@ test('group/question management tools mark RC2 status payloads as errors', async
     assert.match(importQuestionResult.content[0].text, /No permission/);
     assert.deepEqual(JSON.parse(importQuestionResult.content[1].text), statusPayload);
 
-    const deleteQuestionResult = await tools.deleteQuestion.callback({
+    const deleteQuestionResult = await tools.deleteQuestion.handler({
       questionId: 3,
       confirmDeletion: true
     });

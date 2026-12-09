@@ -267,7 +267,7 @@ server.tool(
       limit: z.number().default(10).describe("Number of participants to return"),
       unused: z.boolean().default(false).describe("Only show unused tokens"),
       attributes: z.array(z.string()).optional().describe("Optional: Array of attribute names to include"),
-      conditions: z.record(z.any()).optional().describe("Optional: Filter conditions (field name as key, value to filter by as value)")
+      conditions: z.record(z.string(), z.any()).optional().describe("Optional: Filter conditions (field name as key, value to filter by as value)")
     },
     async ({ surveyId, start, limit, unused, attributes, conditions }) => {
       logger.info('Listing filtered participants', { 
