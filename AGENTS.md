@@ -5,9 +5,9 @@
 - `src/server.ts` wires transports (stdio + SSE on `PORT`, default 3000), registers tools, and exposes `isReadOnlyMode` based on `READONLY_MODE=true`.
 - Tools live in `src/tools/` (surveys, questions, statistics, participants, responses, survey-management, quotas, languages, group-management, question-management). HTTP client: `src/services/limesurvey-api.ts`. Logging: `src/utils/logger.ts`.
 - Read-only helpers: `src/utils/readonly-guard.ts` exports `ensureWriteAllowed(operationName)`; all write tools must call this at the top of their handler so that when `READONLY_MODE=true` they short‑circuit with a clear message instead of touching LimeSurvey.
-- Quota tools (`src/tools/quotas.ts`): `addQuota`, `getQuotaProperties`, `setQuotaProperties`, `deleteQuota` (write: add/set/delete; read: get).
+- Quota tools (`src/tools/quotas.ts`): `listQuotas`, `addQuota`, `getQuotaProperties`, `setQuotaProperties`, `deleteQuota` (write: add/set/delete; read: list/get).
 - Language tools (`src/tools/languages.ts`): `addSurveyLanguage`, `deleteSurveyLanguage`, `setSurveyLanguageProperties` (write; language reads via `getSurveyLanguageProperties` in `src/tools/surveys.ts`).
-- Group/question tools: `listQuestionGroups`, `getGroupProperties`, `setGroupProperties`, `listQuestions`, `getQuestionProperties`, `setQuestionProperties`.
+- Group/question tools: `listQuestionGroups`, `getGroupProperties`, `setGroupProperties`, `importGroup`, `listQuestions`, `getQuestionProperties`, `setQuestionProperties`.
 - Response/participants tools: see coverage matrix in `README.md` for the full list (`getResponseSummary`, `exportResponses`, `addResponse`, `updateResponse`, `deleteResponse`, `getResponseIds`, `exportResponsesByToken`, `exportTimeline`, `uploadFile`, `listUploadedFiles`, plus the participant CRUD + invite/remind tools).
 - Build output in `dist/`; runtime logs in `logs/`; secrets/config in `.env` (untracked).
 
@@ -16,9 +16,8 @@
 - `npm run build` compiles TypeScript to `dist/`.
 - `npm start` runs the compiled server (stdio + HTTP/SSE).
 - `npm run dev` rebuilds + restarts on file changes (nodemon); slower cycle.
-- `npm run sync` pins the MCP SDK to 1.9.0.
 - Docker: `docker-compose up --build` maps `${PORT:-3000}:3000` and persists `logs/` via volume.
-- Tests: `npm test` currently exits with an error; add real tests before wiring CI.
+- Tests: `npm test` builds and runs `dist/tests/*.spec.js` with `node --test` (CI runs it on Node 20-25).
 
 ## Coding Style & Naming Conventions
 - TypeScript + ES modules; prefer `async/await`, `const`/`let`, and explicit types over `any`.

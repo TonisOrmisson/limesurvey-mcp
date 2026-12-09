@@ -3,6 +3,7 @@ import { server } from '../server.js';
 import limesurveyAPI from '../services/limesurvey-api.js';
 import { logger } from '../utils/logger.js';
 import { ensureWriteAllowed } from '../utils/readonly-guard.js';
+import { rc2ToolResult } from '../utils/rc2-status.js';
 
 /**
  * Tool to add a participant to a survey
@@ -515,6 +516,118 @@ server.tool(
             text: `Error sending reminders: ${error?.message || 'Unknown error'}`
           }
         ],
+        isError: true
+      };
+    }
+  }
+);
+
+
+/**
+ * Updates one participant (set_participant_properties). Dates validfrom/validuntil
+ * are UTC "YYYY-MM-DD HH:MM:SS"; the tid cannot be changed.
+ */
+server.tool(
+  "setParticipantProperties",
+  "Updates fields of one survey participant, found by token ID or by query properties (e.g. {\"token\": \"abc\"})",
+  {
+    surveyId: z.string().describe("The ID of the survey"),
+    tokenQuery: z
+      .union([z.number().int().positive(), z.record(z.string(), z.any())])
+      .describe("Participant token ID (tid) or an object of properties that matches exactly one participant"),
+    properties: z.record(z.string(), z.any()).describe("Participant fields to set, e.g. email, firstname, validuntil, attribute_1")
+  },
+  async ({ surveyId, tokenQuery, properties }) => {
+    const readonly = ensureWriteAllowed('setParticipantProperties');
+    if (readonly) {
+      return readonly;
+    }
+
+    logger.info('Setting participant properties', { surveyId, tokenQuery, fields: Object.keys(properties) });
+    try {
+      const result = await limesurveyAPI.setParticipantProperties(surveyId, tokenQuery, properties);
+      logger.info('Participant properties set', { surveyId, tokenQuery });
+      return rc2ToolResult(`Participant updated in survey ${surveyId}`, result);
+    } catch (error: any) {
+      logger.error('Failed to set participant properties', { error: error?.message });
+      return {
+        content: [{ type: 'text', text: `Error: failed to set participant properties: ${error?.message || 'Unknown error'}` }],
+        isError: true
+      };
+    }
+  }
+);
+
+/**
+ * Sends registration emails (mail_registered_participants). By default LimeSurvey mails
+ * participants not yet invited/reminded/completed and within their validity dates.
+ */
+server.tool(
+  "mailRegisteredParticipants",
+  "Sends registration emails to registered survey participants (sends real emails)",
+  {
+    surveyId: z.string().describe("The ID of the survey"),
+    conditions: z
+      .record(z.string(), z.any())
+      .optional()
+      .describe("Optional: replace the default conditions, e.g. {\"tid\": \"2\"} or {\"tid\": [\"IN\", \"2\", \"3\"]}"),
+    confirmSend: z.literal(true).describe("Confirmation that emails should be sent (must be true)")
+  },
+  async ({ surveyId, conditions }) => {
+    const readonly = ensureWriteAllowed('mailRegisteredParticipants');
+    if (readonly) {
+      return readonly;
+    }
+
+    logger.info('Mailing registered participants', { surveyId, conditions });
+    try {
+      const result = await limesurveyAPI.mailRegisteredParticipants(surveyId, conditions ?? {});
+      logger.info('Registration emails triggered', { surveyId });
+      // Success also carries a status ("N left to send"), so the raw result is returned as is.
+      return {
+        content: [
+          { type: "text", text: `Registration emails triggered for survey ${surveyId}` },
+          { type: "text", text: JSON.stringify(result, null, 2) }
+        ]
+      };
+    } catch (error: any) {
+      logger.error('Failed to mail registered participants', { error: error?.message });
+      return {
+        content: [{ type: 'text', text: `Error: failed to mail registered participants: ${error?.message || 'Unknown error'}` }],
+        isError: true
+      };
+    }
+  }
+);
+
+/**
+ * Imports participants into the central participant database (cpd_importParticipants).
+ */
+server.tool(
+  "cpdImportParticipants",
+  "Imports participants into the central participant database (CPDB); attributes must already exist in CPDB",
+  {
+    participants: z
+      .array(z.record(z.string(), z.any()))
+      .min(1)
+      .describe("Participants, e.g. [{\"email\": \"a@example.com\", \"firstname\": \"A\", \"lastname\": \"B\"}]; optional participant_id must be a UUID"),
+    update: z.boolean().default(false).describe("Update existing participants (they keep their owner)")
+  },
+  async ({ participants, update }) => {
+    const readonly = ensureWriteAllowed('cpdImportParticipants');
+    if (readonly) {
+      return readonly;
+    }
+
+    logger.info('Importing participants into CPDB', { count: participants.length, update });
+    try {
+      const result = await limesurveyAPI.cpdImportParticipants(participants, update);
+      logger.info('CPDB import done', { result });
+      return rc2ToolResult(`CPDB import finished for ${participants.length} participants`, result);
+    } catch (error: any) {
+      logger.error('Failed to import participants into CPDB', { error: error?.message });
+      return {
+        content: [{ type: 'text', text: `Error: failed to import participants into CPDB: ${error?.message || 'Unknown error'}` }],
         isError: true
       };
     }

@@ -3,7 +3,7 @@ import { server } from '../server.js';
 import limesurveyAPI from '../services/limesurvey-api.js';
 import { logger } from '../utils/logger.js';
 import { ensureWriteAllowed } from '../utils/readonly-guard.js';
-import { getRc2Status } from '../utils/rc2-status.js';
+import { getRc2Status, rc2ToolResult } from '../utils/rc2-status.js';
 
 /**
  * Create an empty question group (for headless survey construction).
@@ -195,6 +195,46 @@ server.tool(
             text: `Error updating group properties: ${error?.message || 'Unknown error'}`
           }
         ],
+        isError: true
+      };
+    }
+  }
+);
+
+/**
+ * Imports a question group from base64-encoded .lsg or .csv data (import_group).
+ */
+server.tool(
+  'importGroup',
+  'Imports a question group from base64-encoded .lsg (or .csv) data into a survey; returns the new group ID',
+  {
+    surveyId: z.union([z.string(), z.number()]).describe('Survey ID (the survey must not be active)'),
+    importData: z.string().describe('Base64-encoded .lsg or .csv file content'),
+    importDataType: z.enum(['lsg', 'csv']).default('lsg').describe('Import format'),
+    newGroupName: z.string().optional().describe("Optional: new group name in the survey's base language"),
+    newGroupDescription: z.string().optional().describe("Optional: new group description in the survey's base language")
+  },
+  async ({ surveyId, importData, importDataType, newGroupName, newGroupDescription }) => {
+    const readonly = ensureWriteAllowed('importGroup');
+    if (readonly) {
+      return readonly;
+    }
+
+    logger.info('Importing group', { surveyId, importDataType });
+    try {
+      const result = await limesurveyAPI.importGroup(
+        surveyId,
+        importData,
+        importDataType,
+        newGroupName ?? null,
+        newGroupDescription ?? null
+      );
+      logger.info('Group import finished', { surveyId, result });
+      return rc2ToolResult(`Group imported into survey ${surveyId} with ID ${JSON.stringify(result)}`, result);
+    } catch (error: any) {
+      logger.error('Failed to import group', { surveyId, error: error?.message });
+      return {
+        content: [{ type: 'text', text: `Error importing group: ${error?.message || 'Unknown error'}` }],
         isError: true
       };
     }

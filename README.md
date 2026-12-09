@@ -93,6 +93,7 @@ undocumented endpoints).
 | Domain              | RemoteControl2 method        | MCP tool name              | Notes                                  |
 |---------------------|------------------------------|----------------------------|----------------------------------------|
 | Surveys             | `list_surveys`               | `listSurveys`              | read‑only                              |
+| Surveys             | `list_survey_groups`         | `listSurveyGroups`         | read‑only                              |
 | Surveys             | `get_survey_properties`      | `getSurveyProperties`      | read‑only                              |
 | Surveys             | `activate_survey`            | `activateSurvey`           | write (guarded by `READONLY_MODE`)     |
 | Surveys             | `get_language_properties`    | `getSurveyLanguageProperties` | read‑only                           |
@@ -110,6 +111,7 @@ undocumented endpoints).
 | Question groups     | `add_group`                  | `addGroup`                 | write (guarded); returns new `gid`     |
 | Question groups     | `delete_group`               | `deleteGroup`              | write (guarded, confirmation required) |
 | Question groups     | `set_group_properties`       | `setGroupProperties`       | write (guarded)                        |
+| Question groups     | `import_group`               | `importGroup`              | write (guarded); base64 `.lsg`/`.csv`  |
 | Questions           | `list_questions`             | `listQuestions`            | read‑only                              |
 | Questions           | `get_question_properties`    | `getQuestionProperties`    | read‑only                              |
 | Questions           | `import_question`            | `importQuestion`           | write (guarded); base64 `.lsq`         |
@@ -132,7 +134,11 @@ undocumented endpoints).
 | Participants/tokens | `delete_participants`        | `deleteParticipants`       | write (guarded, confirmation required) |
 | Participants/tokens | `invite_participants`        | `inviteParticipants`       | write (guarded, email/notification)    |
 | Participants/tokens | `remind_participants`        | `remindParticipants`       | write (guarded, email/notification)    |
-| Quotas              | `get_quota_properties`       | `getQuotaProperties`       | read‑only; no list‑all wrapper         |
+| Participants/tokens | `set_participant_properties` | `setParticipantProperties` | write (guarded)                        |
+| Participants/tokens | `mail_registered_participants` | `mailRegisteredParticipants` | write (guarded, confirmation required) |
+| Participants (CPDB) | `cpd_importParticipants`     | `cpdImportParticipants`    | write (guarded)                        |
+| Quotas              | `list_quotas`                | `listQuotas`               | read‑only                              |
+| Quotas              | `get_quota_properties`       | `getQuotaProperties`       | read‑only                              |
 | Quotas              | `add_quota`                  | `addQuota`                 | write (guarded)                        |
 | Quotas              | `set_quota_properties`       | `setQuotaProperties`       | write (guarded)                        |
 | Quotas              | `delete_quota`               | `deleteQuota`              | write (guarded, confirmation required) |
@@ -140,6 +146,13 @@ undocumented endpoints).
 | Languages           | `delete_language`            | `deleteSurveyLanguage`     | write (guarded, confirmation required) |
 | Languages           | `set_language_properties`    | `setSurveyLanguageProperties` | write (guarded)                     |
 | Site settings       | `get_site_settings`          | `getAvailableLanguages`    | read‑only                              |
+| Site settings       | `get_available_site_settings` | `getAvailableSiteSettings` | read‑only; setting names only          |
+| Users               | `list_users`                 | `listUsers`                | read‑only; super admin only            |
+| Statistics          | `export_statistics`          | `exportStatistics`         | read‑only                              |
+
+`get_session_key` and `release_session_key` are used internally. `get_site_settings`
+is only used for `availablelanguages`: it can return any setting value, including
+secrets such as SMTP passwords, so no generic tool exposes it.
 
 When `READONLY_MODE=true` is set in the environment, all tools marked as “write
 (guarded)” above will return a clear error message without calling LimeSurvey.

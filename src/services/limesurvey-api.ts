@@ -776,6 +776,66 @@ class LimeSurveyAPI {
   }
 
   /**
+   * Update one survey participant.
+   *
+   * RemoteControl: set_participant_properties($sessionKey, $iSurveyID, $aTokenQueryProperties, $aTokenData)
+   */
+  async setParticipantProperties(
+    surveyId: number | string,
+    tokenQuery: number | Record<string, any>,
+    data: Record<string, any>
+  ): Promise<any> {
+    const key = await this.getSessionKey();
+    return this.request('set_participant_properties', [key, surveyId, tokenQuery, data]);
+  }
+
+  /**
+   * Send registration emails to registered participants.
+   *
+   * RemoteControl: mail_registered_participants($sessionKey, $iSurveyID, $overrideAllConditions = array())
+   */
+  async mailRegisteredParticipants(
+    surveyId: number | string,
+    conditions: Record<string, any> = {}
+  ): Promise<any> {
+    const key = await this.getSessionKey();
+    return this.request('mail_registered_participants', [key, surveyId, conditions]);
+  }
+
+  /**
+   * Import participants into the central participant database (CPDB).
+   *
+   * RemoteControl: cpd_importParticipants($sessionKey, $participants, $update = false)
+   */
+  async cpdImportParticipants(
+    participants: Array<Record<string, any>>,
+    update: boolean = false
+  ): Promise<any> {
+    const key = await this.getSessionKey();
+    return this.request('cpd_importParticipants', [key, participants, update]);
+  }
+
+  /**
+   * List administration users (super admin only).
+   *
+   * RemoteControl: list_users($sessionKey, $uid = null, $username = null)
+   */
+  async listUsers(uid: number | null = null, username: string | null = null): Promise<any> {
+    const key = await this.getSessionKey();
+    return this.request('list_users', [key, uid, username]);
+  }
+
+  /**
+   * List survey groups; admins may pass a username or null for all groups.
+   *
+   * RemoteControl: list_survey_groups($sessionKey, $sUsername = null)
+   */
+  async listSurveyGroups(username: string | null = null): Promise<any> {
+    const key = await this.getSessionKey();
+    return this.request('list_survey_groups', [key, username]);
+  }
+
+  /**
    * Delete one or more participants from a survey
    * @param {number|string} surveyId - The survey ID
    * @param {Array<string>} tokens - Array of token IDs to delete
@@ -795,7 +855,7 @@ class LimeSurveyAPI {
    * Wraps the `get_quota_properties` RemoteControl method:
    *   get_quota_properties($sessionKey, $iQuotaId, $aQuotaSettings = null, $sLanguage = null)
    *
-   * This client does NOT support listing all quotas for a survey via RC2.
+   * Use listQuotas to list all quotas of a survey.
    *
    * @param {number|string} quotaId - Specific quota ID (required)
    * @param {string|null} language - Optional: language for quota descriptions
@@ -807,6 +867,16 @@ class LimeSurveyAPI {
   ): Promise<any> {
     const key = await this.getSessionKey();
     return this.request('get_quota_properties', [key, quotaId, null, language]);
+  }
+
+  /**
+   * List the quotas of a survey.
+   *
+   * RemoteControl: list_quotas($sessionKey, $iSurveyID)
+   */
+  async listQuotas(surveyId: number | string): Promise<any> {
+    const key = await this.getSessionKey();
+    return this.request('list_quotas', [key, surveyId]);
   }
 
   /**

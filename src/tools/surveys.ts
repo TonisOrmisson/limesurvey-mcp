@@ -3,6 +3,7 @@ import { server } from '../server.js';
 import limesurveyAPI from '../services/limesurvey-api.js';
 import { logger } from '../utils/logger.js';
 import { ensureWriteAllowed } from '../utils/readonly-guard.js';
+import { rc2ToolResult } from '../utils/rc2-status.js';
 
 
 
@@ -488,6 +489,85 @@ server.tool(
       logger.error('Failed to get field map', { surveyId, error: error?.message });
       return {
         content: [{ type: "text", text: `Error retrieving field map: ${error?.message || 'Unknown error'}` }],
+        isError: true
+      };
+    }
+  }
+);
+
+/**
+ * Lists survey groups (list_survey_groups). Admins may pass a username;
+ * without it they get all groups, other users get their own groups.
+ */
+server.tool(
+  "listSurveyGroups",
+  "Lists survey groups visible to the API user (admins may filter by owner username)",
+  {
+    username: z.string().optional().describe("Optional: owner username (admins only)")
+  },
+  async ({ username }) => {
+    logger.info('Listing survey groups', { username: username || 'all' });
+    try {
+      const result = await limesurveyAPI.listSurveyGroups(username || null);
+      const count = Array.isArray(result) ? result.length : 0;
+      logger.info('Listed survey groups', { count });
+      return rc2ToolResult(`Found ${count} survey groups`, result);
+    } catch (error: any) {
+      logger.error('Failed to list survey groups', { error: error?.message });
+      return {
+        content: [{ type: 'text', text: `Error: failed to list survey groups: ${error?.message || 'Unknown error'}` }],
+        isError: true
+      };
+    }
+  }
+);
+
+/**
+ * Lists administration users (list_users). Requires super admin permission.
+ */
+server.tool(
+  "listUsers",
+  "Lists LimeSurvey administration users (requires super admin); optionally one user by ID or username",
+  {
+    uid: z.number().int().positive().optional().describe("Optional: user ID"),
+    username: z.string().optional().describe("Optional: username")
+  },
+  async ({ uid, username }) => {
+    logger.info('Listing users', { uid, username });
+    try {
+      const result = await limesurveyAPI.listUsers(uid ?? null, username || null);
+      const count = Array.isArray(result) ? result.length : 0;
+      logger.info('Listed users', { count });
+      return rc2ToolResult(`Found ${count} users`, result);
+    } catch (error: any) {
+      logger.error('Failed to list users', { error: error?.message });
+      return {
+        content: [{ type: 'text', text: `Error: failed to list users: ${error?.message || 'Unknown error'}` }],
+        isError: true
+      };
+    }
+  }
+);
+
+/**
+ * Lists the names of site settings (get_available_site_settings). Super admin only.
+ * Values are not exposed: get_site_settings can return secrets such as SMTP passwords.
+ */
+server.tool(
+  "getAvailableSiteSettings",
+  "Lists the names of the LimeSurvey site settings (requires super admin)",
+  {},
+  async () => {
+    logger.info('Listing available site settings');
+    try {
+      const result = await limesurveyAPI.getAvailableSiteSettings();
+      const count = Array.isArray(result) ? result.length : 0;
+      logger.info('Listed available site settings', { count });
+      return rc2ToolResult(`Found ${count} site settings`, result);
+    } catch (error: any) {
+      logger.error('Failed to list available site settings', { error: error?.message });
+      return {
+        content: [{ type: 'text', text: `Error: failed to list available site settings: ${error?.message || 'Unknown error'}` }],
         isError: true
       };
     }

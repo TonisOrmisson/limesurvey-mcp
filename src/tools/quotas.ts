@@ -3,6 +3,7 @@ import { server } from '../server.js';
 import limesurveyAPI from '../services/limesurvey-api.js';
 import { logger } from '../utils/logger.js';
 import { ensureWriteAllowed } from '../utils/readonly-guard.js';
+import { rc2ToolResult } from '../utils/rc2-status.js';
 
 /**
  * Adds a new quota to a survey.
@@ -188,6 +189,33 @@ server.tool(
       logger.error('Failed to delete quota', { quotaId, error: error?.message });
       return {
         content: [{ type: 'text', text: `Error deleting quota: ${error?.message || 'Unknown error'}` }],
+        isError: true
+      };
+    }
+  }
+);
+
+
+/**
+ * Lists the quotas of a survey (list_quotas).
+ */
+server.tool(
+  'listQuotas',
+  'Lists the quotas of a survey',
+  {
+    surveyId: z.union([z.string(), z.number()]).describe('The ID of the survey')
+  },
+  async ({ surveyId }) => {
+    logger.info('Listing quotas', { surveyId });
+    try {
+      const result = await limesurveyAPI.listQuotas(surveyId);
+      const count = Array.isArray(result) ? result.length : 0;
+      logger.info('Listed quotas', { surveyId, count });
+      return rc2ToolResult(`Found ${count} quotas in survey ${surveyId}`, result);
+    } catch (error: any) {
+      logger.error('Failed to list quotas', { error: error?.message });
+      return {
+        content: [{ type: 'text', text: `Error: failed to list quotas: ${error?.message || 'Unknown error'}` }],
         isError: true
       };
     }
