@@ -8,12 +8,54 @@ use LimeSurvey\PluginManager\PluginEvent;
 
 class remotecontrol_handle
 {
-    const INVALID_SESSION_KEY = 'Invalid session key';
+    public const INVALID_SESSION_KEY = 'Invalid session key';
+
+    // Error codes
+    public const ERR_INVALID_SESSION = 'ERR_INVALID_SESSION';
+    public const ERR_INVALID_CREDENTIALS = 'ERR_INVALID_CREDENTIALS';
+    public const ERR_NO_PERMISSION = 'ERR_NO_PERMISSION';
+    public const ERR_INVALID_USER = 'ERR_INVALID_USER';
+    public const ERR_INVALID_SURVEY = 'ERR_INVALID_SURVEY';
+    public const ERR_INVALID_GROUP = 'ERR_INVALID_GROUP';
+    public const ERR_INVALID_QUESTION = 'ERR_INVALID_QUESTION';
+    public const ERR_INVALID_QUOTA = 'ERR_INVALID_QUOTA';
+    public const ERR_INVALID_TOKEN = 'ERR_INVALID_TOKEN';
+    public const ERR_INVALID_LANGUAGE = 'ERR_INVALID_LANGUAGE';
+    public const ERR_INVALID_SETTING = 'ERR_INVALID_SETTING';
+    public const ERR_INVALID_PARAMETERS = 'ERR_INVALID_PARAMETERS';
+    public const ERR_INVALID_EXTENSION = 'ERR_INVALID_EXTENSION';
+    public const ERR_INVALID_XML = 'ERR_INVALID_XML';
+    public const ERR_INVALID_COLUMNS = 'ERR_INVALID_COLUMNS';
+    public const ERR_SURVEY_ACTIVE = 'ERR_SURVEY_ACTIVE';
+    public const ERR_SURVEY_NOT_ACTIVE = 'ERR_SURVEY_NOT_ACTIVE';
+    public const ERR_NO_PARTICIPANT_TABLE = 'ERR_NO_PARTICIPANT_TABLE';
+    public const ERR_NO_RESPONSE_TABLE = 'ERR_NO_RESPONSE_TABLE';
+    public const ERR_CREATION_FAILED = 'ERR_CREATION_FAILED';
+    public const ERR_DELETION_FAILED = 'ERR_DELETION_FAILED';
+    public const ERR_COPY_FAILED = 'ERR_COPY_FAILED';
+    public const ERR_UPDATE_FAILED = 'ERR_UPDATE_FAILED';
+    public const ERR_NO_DATA = 'ERR_NO_DATA';
+    public const ERR_ALREADY_EXISTS = 'ERR_ALREADY_EXISTS';
+    public const ERR_DEPENDENCIES = 'ERR_DEPENDENCIES';
+    public const ERR_CONSISTENCY_CHECK = 'ERR_CONSISTENCY_CHECK';
+    public const ERR_EDIT_NOT_ALLOWED = 'ERR_EDIT_NOT_ALLOWED';
+    public const ERR_MULTIPLE_MATCHES = 'ERR_MULTIPLE_MATCHES';
+    public const ERR_NOT_FOUND = 'ERR_NOT_FOUND';
+    public const ERR_MISSING_IDENTIFIER = 'ERR_MISSING_IDENTIFIER';
+    public const ERR_FILE_ERROR = 'ERR_FILE_ERROR';
+    public const ERR_CANNOT_REMOVE_BASE_LANG = 'ERR_CANNOT_REMOVE_BASE_LANG';
 
     /**
      * @var AdminController
      */
     protected $controller;
+
+    /**
+     * Username as set by the auth plugin during the last successful login, can differ from the given one (e.g. login by email)
+     *
+     * @var string|null
+     */
+    protected $authenticatedUsername;
 
     /**
      * Constructor, stores the action instance into this handle class
@@ -41,14 +83,19 @@ class remotecontrol_handle
      * @param string $username
      * @param string $password
      * @param string $plugin to be used
-     * @return string|array
+     * @return string|array On success: session key string. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_CREDENTIALS.
      */
     public function get_session_key($username, $password, $plugin = 'Authdb')
     {
         $username = (string) $username;
         $password = (string) $password;
+        $this->authenticatedUsername = null;
         $loginResult = $this->_doLogin($username, $password, $plugin);
         if ($loginResult === true) {
+            if (!empty($this->authenticatedUsername)) {
+                $username = $this->authenticatedUsername;
+            }
             $this->_jumpStartSession($username);
             $sSessionKey = Yii::app()->securityManager->generateRandomString(32);
             $session = new Session();
@@ -59,9 +106,9 @@ class remotecontrol_handle
             return $sSessionKey;
         }
         if (is_string($loginResult)) {
-            return array('status' => $loginResult);
+            return array('status' => $loginResult, 'error_code' => self::ERR_INVALID_CREDENTIALS);
         }
-        return array('status' => 'Invalid user name or password');
+        return array('status' => 'Invalid user name or password', 'error_code' => self::ERR_INVALID_CREDENTIALS);
     }
 
     /**
@@ -90,17 +137,18 @@ class remotecontrol_handle
      *
      * @access public
      * @param string $sSessionKey the session key
-     * @return array
+     * @return array On success: list of available setting names. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_PERMISSION.
      */
     public function get_available_site_settings($sSessionKey)
     {
         $sSessionKey = (string) $sSessionKey;
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
 
         if (!Permission::model()->hasGlobalPermission('superadmin', 'read')) {
-            return array('status' => 'User is not allowed to read the available site settings');
+            return array('status' => 'User is not allowed to read the available site settings', 'error_code' => self::ERR_NO_PERMISSION);
         }
 
         return Yii::app()->getAvailableConfigs();
@@ -114,7 +162,8 @@ class remotecontrol_handle
      * @access public
      * @param string $sSessionKey Auth Credentials
      * @param string $sSetttingName Name of the setting to get
-     * @return string|array The requested value or an array with the error in case of error
+     * @return string|array On success: the requested setting value. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_PERMISSION, ERR_INVALID_SETTING.
      */
     public function get_site_settings($sSessionKey, $sSetttingName)
     {
@@ -124,13 +173,13 @@ class remotecontrol_handle
                 if (Yii::app()->getConfig($sSetttingName) !== false) {
                     return Yii::app()->getConfig($sSetttingName);
                 } else {
-                    return array('status' => 'Invalid setting');
+                    return array('status' => 'Invalid setting', 'error_code' => self::ERR_INVALID_SETTING);
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -149,7 +198,8 @@ class remotecontrol_handle
      * @param string $sSurveyTitle Title of the new Survey
      * @param string $sSurveyLanguage Default language of the Survey
      * @param string $sformat (optional) Question appearance format (A, G or S) for "All on one page", "Group by Group", "Single questions", default to group by group (G)
-     * @return int|array The survey ID in case of success
+     * @return int|array On success: new survey ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_PERMISSION, ERR_INVALID_PARAMETERS, ERR_CREATION_FAILED.
      */
     public function add_survey($sSessionKey, $iSurveyID, $sSurveyTitle, $sSurveyLanguage, $sformat = 'G')
     {
@@ -160,7 +210,7 @@ class remotecontrol_handle
         if ($this->_checkSessionKey($sSessionKey)) {
             if (Permission::model()->hasGlobalPermission('surveys', 'create')) {
                 if ($sSurveyTitle == '' || $sSurveyLanguage == '' || !array_key_exists($sSurveyLanguage, getLanguageDataRestricted()) || !in_array($sformat, array('A', 'G', 'S'))) {
-                    return array('status' => 'Faulty parameters');
+                    return array('status' => 'Faulty parameters', 'error_code' => self::ERR_INVALID_PARAMETERS);
                 }
 
                 $aInsertData = array(
@@ -178,7 +228,7 @@ class remotecontrol_handle
                 try {
                     $newSurvey = Survey::model()->insertNewSurvey($aInsertData);
                     if (!$newSurvey->sid) {
-                        return array('status' => 'Creation Failed');  // status are a string, another way to send errors ?
+                        return array('status' => 'Creation Failed', 'error_code' => self::ERR_CREATION_FAILED);
                     }
                     $iNewSurveyid = $newSurvey->sid;
 
@@ -192,17 +242,16 @@ class remotecontrol_handle
 
                     $langsettings = new SurveyLanguageSetting();
                     $langsettings->insertNewSurvey($aInsertData);
-                    Permission::model()->giveAllSurveyPermissions(Yii::app()->session['loginID'], $iNewSurveyid);
 
                     return (int) $iNewSurveyid;
                 } catch (Exception $e) {
-                    return array('status' => $e->getmessage());
+                    return array('status' => $e->getmessage(), 'error_code' => self::ERR_CREATION_FAILED);
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -214,7 +263,8 @@ class remotecontrol_handle
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID The ID of the Survey to be deleted
-     * @return array Returns status : status are OK in case of success
+     * @return array On success: array with 'status' => 'OK'. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_PERMISSION.
      */
     public function delete_survey($sSessionKey, $iSurveyID)
     {
@@ -224,10 +274,10 @@ class remotecontrol_handle
                 Survey::model()->deleteSurvey($iSurveyID, true);
                 return array('status' => 'OK');
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -244,7 +294,8 @@ class remotecontrol_handle
      * @param string $sImportDataType lss, csv, txt or lsa
      * @param string $sNewSurveyName (optional) The optional new name of the survey
      * @param integer $DestSurveyID  (optional) This is the new ID of the survey - if already used a random one will be taken instead
-     * @return int|array The ID of the new survey in case of success
+     * @return int|array On success: new survey ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_PERMISSION, ERR_INVALID_EXTENSION, ERR_CREATION_FAILED.
      */
     public function import_survey($sSessionKey, $sImportData, $sImportDataType, $sNewSurveyName = null, $DestSurveyID = null)
     {
@@ -256,7 +307,7 @@ class remotecontrol_handle
         if ($this->_checkSessionKey($sSessionKey)) {
             if (Permission::model()->hasGlobalPermission('surveys', 'create')) {
                 if (!in_array($sImportDataType, array('lsa', 'csv', 'txt', 'lss'))) {
-                    return array('status' => 'Invalid extension');
+                    return array('status' => 'Invalid extension', 'error_code' => self::ERR_INVALID_EXTENSION);
                 }
                 Yii::app()->loadHelper('admin.import');
                 // First save the data to a temporary file
@@ -265,15 +316,15 @@ class remotecontrol_handle
                 $aImportResults = importSurveyFile($sFullFilePath, true, $sNewSurveyName, $DestSurveyID);
                 unlink($sFullFilePath);
                 if (isset($aImportResults['error']) && $aImportResults['error']) {
-                    return array('status' => 'Error: ' . $aImportResults['error']);
+                    return array('status' => 'Error: ' . $aImportResults['error'], 'error_code' => self::ERR_CREATION_FAILED);
                 } else {
                     return (int) $aImportResults['newsid'];
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -285,7 +336,8 @@ class remotecontrol_handle
      * @param int $iSurveyID_org Id of the source survey
      * @param string $sNewname name of the new survey
      * @param integer $DestSurveyID  (optional) This is the new ID of the survey - if already used a random one will be taken instead
-     * @return array On success: new $iSurveyID in array['newsid']. On failure array with error information
+     * @return array On success: array with 'newsid' key. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_COPY_FAILED.
      */
     public function copy_survey($sSessionKey, $iSurveyID_org, $sNewname, $DestSurveyID = null)
     {
@@ -294,30 +346,34 @@ class remotecontrol_handle
             $DestSurveyID = (int) $DestSurveyID;
         }
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         if (!Permission::model()->hasGlobalPermission('surveys', 'create')) {
             return array(
                 'status' => 'Copy failed',
-                'error' => "You don't have sufficient permissions."
+                'error' => "You don't have sufficient permissions.",
+                'error_code' => self::ERR_COPY_FAILED
             );
         }
         if (!$iSurveyID) {
             return array(
                 'status' => 'Copy failed',
-                'error' => 'No survey ID has been provided. Cannot copy survey'
+                'error' => 'No survey ID has been provided. Cannot copy survey',
+                'error_code' => self::ERR_COPY_FAILED
             );
         }
         if (!Survey::model()->findByPk($iSurveyID)) {
             return array(
                 'status' => 'Copy failed',
-                'error' => 'Invalid survey ID'
+                'error' => 'Invalid survey ID',
+                'error_code' => self::ERR_COPY_FAILED
             );
         }
         if (!Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'export')) {
             return array(
                 'status' => 'Copy failed',
-                'error' => "You don't have sufficient permissions"
+                'error' => "You don't have sufficient permissions",
+                'error_code' => self::ERR_COPY_FAILED
             );
         }
         /* All check : try to copy */
@@ -330,7 +386,8 @@ class remotecontrol_handle
         if (empty($copysurveydata)) {
             return array(
                 'status' => 'Copy failed',
-                'error' => 'No data from survey'
+                'error' => 'No data from survey',
+                'error_code' => self::ERR_COPY_FAILED
             );
         }
         Yii::app()->loadHelper('admin.import');
@@ -338,7 +395,8 @@ class remotecontrol_handle
         if (empty($aImportResults['newsid'])) {
             return array(
                 'status' => 'Copy failed',
-                'error' => $aImportResults['error']
+                'error' => $aImportResults['error'],
+                'error_code' => self::ERR_COPY_FAILED
             );
         }
         if (isset($aExcludes['conditions'])) {
@@ -367,7 +425,8 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID The id of the Survey to be checked
      * @param array|null $aSurveySettings (optional) The properties to get
-     * @return array
+     * @return array On success: the requested survey properties. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function get_survey_properties($sSessionKey, $iSurveyID, $aSurveySettings = null)
     {
@@ -376,7 +435,7 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveysettings', 'read')) {
                 $aBasicDestinationFields = Survey::model()->tableSchema->columnNames;
@@ -386,7 +445,7 @@ class remotecontrol_handle
                     $aSurveySettings = $aBasicDestinationFields;
                 }
                 if (empty($aSurveySettings)) {
-                    return array('status' => 'No valid Data');
+                    return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                 }
                 $aResult = array();
                 foreach ($aSurveySettings as $sPropertyName) {
@@ -394,10 +453,10 @@ class remotecontrol_handle
                 }
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -405,13 +464,14 @@ class remotecontrol_handle
      * Set survey properties (RPC function)
      *
      * @see \Survey for the list of available properties
-     * Properties available are restricted
-     * * Always
+     * Some properties may not be modified depending on the survey's state
+     * * Always restricted
      *     * sid
      *     * active
      *     * language
      *     * additional_languages
-     * * If survey is active
+     *     * owner_id, unless the current user is the owner or a superadmin
+     * * Restricte if survey is active
      *     * anonymized
      *     * datestamp
      *     * savetimings
@@ -426,7 +486,8 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param integer $iSurveyID - ID of the Survey
      * @param struct $aSurveyData - An array with the particular fieldnames as keys and their values to set on that particular Survey
-     * @return array Of succeeded and failed nodifications according to internal validation
+     * @return array On success: map of field names to save result (bool). On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function set_survey_properties($sSessionKey, $iSurveyID, $aSurveyData)
     {
@@ -434,18 +495,33 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (is_null($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveysettings', 'update')) {
                 // Remove fields that may not be modified
                 unset($aSurveyData['sid']);
-                // unset($aSurveyData['owner_id']);
+                // The owner can only be changed by the owner or a superadmin, and only to a user they can see, like in the survey settings
+                if (isset($aSurveyData['owner_id'])) {
+                    // Only a real user ID: Loose comparisons would let e.g. true match any user
+                    $ownerId = $aSurveyData['owner_id'];
+                    $ownerId = (is_int($ownerId) || (is_string($ownerId) && ctype_digit($ownerId))) ? (int) $ownerId : false;
+                    if (
+                        $ownerId === false
+                        || !($oSurvey->owner_id == Yii::app()->session['loginID'] || Permission::model()->hasGlobalPermission('superadmin', 'read'))
+                        || !in_array($ownerId, array_map('intval', getUserList('onlyuidarray')), true)
+                    ) {
+                        unset($aSurveyData['owner_id']);
+                    } else {
+                        $aSurveyData['owner_id'] = $ownerId;
+                    }
+                }
                 unset($aSurveyData['active']);
                 unset($aSurveyData['language']);
                 unset($aSurveyData['additional_languages']);
                 // Remove invalid fields
                 $aDestinationFields = array_flip(Survey::model()->tableSchema->columnNames);
                 $aSurveyData = array_intersect_key($aSurveyData, $aDestinationFields);
+                Survey::model()->resetCache();
                 $oSurvey = Survey::model()->findByPk($iSurveyID);
                 $aBasicAttributes = $oSurvey->getAttributes();
                 $aResult = array();
@@ -457,10 +533,11 @@ class remotecontrol_handle
                     unset($aSurveyData['savetimings']);
                     unset($aSurveyData['ipaddr']);
                     unset($aSurveyData['refurl']);
+                    unset($aSurveyData['savequotaexit']);
                 }
 
                 if (empty($aSurveyData)) {
-                    return array('status' => 'No valid Data');
+                    return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 foreach ($aSurveyData as $sFieldName => $sValue) {
@@ -479,10 +556,10 @@ class remotecontrol_handle
                 }
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -496,31 +573,33 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID ID of the Survey to be activated
      * @param array $activationSettings (optional) survey activation settings to change prior to activation, format is array of settingName => settingValue pairs (default: [])
-     * @return array in case of success result of the activation
+     * @return array On success: activation result. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_PERMISSION, ERR_SURVEY_ACTIVE,
+     *              ERR_CONSISTENCY_CHECK, ERR_CREATION_FAILED.
      */
     public function activate_survey($sSessionKey, $iSurveyID, $userActivationSettings = [])
     {
         // check provided session key and setup user session
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         // check valid survey ID and current user has permission
         if (!Permission::model()->hasSurveyPermission($iSurveyID, 'surveyactivation', 'update')) {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
         $oSurvey = Survey::model()->findByPk($iSurveyID);
 
         // check if survey is already activated
         if ($oSurvey->isActive) {
-            return array('status' => 'Error: Survey already active');
+            return array('status' => 'Error: Survey already active', 'error_code' => self::ERR_SURVEY_ACTIVE);
         }
         // Check consistency for groups and questions
         Yii::app()->loadHelper('admin.activate');
         $checkHasGroup = checkHasGroup($iSurveyID);
         $checkGroup = checkGroup($iSurveyID);
         if ($checkHasGroup !== false || $checkGroup !== false) {
-            return array('status' => 'Error: Survey does not pass consistency check');
+            return array('status' => 'Error: Survey does not pass consistency check', 'error_code' => self::ERR_CONSISTENCY_CHECK);
         }
         $surveyActivator = new SurveyActivator($oSurvey);
         // list of activation related survey settings and allowed values
@@ -531,6 +610,7 @@ class remotecontrol_handle
             'ipanonymize',
             'refurl',
             'savetimings',
+            'savequotaexit',
         ];
         // update survey activation settings
         foreach ($activationSettingNames as $activationSettingName) {
@@ -546,7 +626,7 @@ class remotecontrol_handle
         // attempt to activate the survey
         $aActivateResults = $surveyActivator->activate();
         if (isset($aActivateResults['error'])) {
-            return array('status' => 'Error: ' . $aActivateResults['error']);
+            return array('status' => 'Error: ' . $aActivateResults['error'], 'error_code' => self::ERR_CREATION_FAILED);
         }
         return $aActivateResults;
     }
@@ -563,23 +643,25 @@ class remotecontrol_handle
      * @param string $sLanguage (optional) language of the survey to use (default from Survey)
      * @param string $graph (optional) Create graph option (default : no)
      * @param int|array $groupIDs (optional) array or integer containing the groups we choose to generate statistics from
-     * @return string|array in case of success : Base64 encoded string with the statistics file
+     * @return string|array On success: base64-encoded statistics file. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_NO_DATA, ERR_INVALID_GROUP.
      */
     public function export_statistics($sSessionKey, $iSurveyID, $docType = 'pdf', $sLanguage = null, $graph = '0', $groupIDs = null)
     {
         Yii::app()->loadHelper('admin.statistics');
 
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (!isset($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         };
 
         if (!Permission::model()->hasSurveyPermission($iSurveyID, 'statistics', 'read')) {
-            return array('status' => 'Error: No Permission');
+            return array('status' => 'Error: No Permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
 
         $aAdditionalLanguages = array_filter(explode(' ', (string) $oSurvey->additional_languages));
@@ -590,7 +672,7 @@ class remotecontrol_handle
 
         $oAllQuestions = Question::model()->getQuestionList($iSurveyID);
         if (!isset($oAllQuestions)) {
-            return array('status' => 'No available data');
+            return array('status' => 'No available data', 'error_code' => self::ERR_NO_DATA);
         }
 
         if ($groupIDs != null) {
@@ -609,7 +691,7 @@ class remotecontrol_handle
                 $groupIDs = array_intersect($groupIDs, $validGroups);
 
                 if (empty($groupIDs)) {
-                    return array('status' => 'Error: Invalid group ID');
+                    return array('status' => 'Error: Invalid group ID', 'error_code' => self::ERR_INVALID_GROUP);
                 }
 
                 foreach ($oAllQuestions as $key => $aQuestion) {
@@ -618,17 +700,17 @@ class remotecontrol_handle
                     }
                 }
             } else {
-                return array('status' => 'Error: Invalid group ID');
+                return array('status' => 'Error: Invalid group ID', 'error_code' => self::ERR_INVALID_GROUP);
             }
         }
 
         if (!isset($oAllQuestions)) {
-            return array('status' => 'No available data');
+            return array('status' => 'No available data', 'error_code' => self::ERR_NO_DATA);
         }
 
         usort($oAllQuestions, 'groupOrderThenQuestionOrder');
 
-        $aSummary = createCompleteSGQA($iSurveyID, $oAllQuestions, $sLanguage);
+        $aSummary = getStatisticsFieldNames($iSurveyID, $oAllQuestions, $sLanguage);
 
         $helper = new statistics_helper();
         switch ($docType) {
@@ -661,7 +743,9 @@ class remotecontrol_handle
      * @param string $sType (day|hour)
      * @param string $dStart
      * @param string $dEnd
-     * @return array On success: The timeline. On failure array with error information
+     * @return array On success: the timeline data. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_INVALID_PARAMETERS,
+     *              ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function export_timeline($sSessionKey, $iSurveyID, $sType, $dStart, $dEnd)
     {
@@ -669,28 +753,28 @@ class remotecontrol_handle
         $survey = Survey::model()->findByPk($iSurveyID);
 
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         if (is_null($survey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
         if (!in_array($sType, array('day', 'hour'))) {
-            return array('status' => 'Invalid Period');
+            return array('status' => 'Invalid Period', 'error_code' => self::ERR_INVALID_PARAMETERS);
         }
         if (!Permission::model()->hasSurveyPermission($iSurveyID, 'responses', 'read')) {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
         if (is_null($survey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
         if (!tableExists($survey->responsesTableName)) {
-            return array('status' => 'No available data');
+            return array('status' => 'No available data', 'error_code' => self::ERR_NO_DATA);
         }
 
         $oResponses = SurveyDynamic::model($iSurveyID)->timeline($sType, $dStart, $dEnd);
         if (empty($oResponses)) {
-            return array('status' => 'No valid Data');
+            return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
         }
 
         return $oResponses;
@@ -721,7 +805,9 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID ID of the Survey to get summary
      * @param string $sStatName (optional) Name of the summary option, or all to send all in an array (all by default)
-     * @return string|array in case of success the requested value or an array of all values
+     * @return string|array On success: the requested value or array of all values. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_INVALID_PARAMETERS,
+     *              ERR_NO_DATA, ERR_NO_PERMISSION.
      */
     public function get_summary($sSessionKey, $iSurveyID, $sStatName = 'all')
     {
@@ -744,11 +830,11 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Invalid surveyid');
+                return array('status' => 'Invalid surveyid', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (!in_array($sStatName, $aPermittedStats)) {
-                return array('status' => 'Invalid summary key');
+                return array('status' => 'Invalid summary key', 'error_code' => self::ERR_INVALID_PARAMETERS);
             }
 
             // Check permissions to access this survey
@@ -767,7 +853,7 @@ class remotecontrol_handle
                             $aSummary['token_screenout'] = $aTokenSummary['screenout'];
                         }
                     } elseif ($sStatName != 'all') {
-                        return array('status' => 'No available data');
+                        return array('status' => 'No available data', 'error_code' => self::ERR_NO_DATA);
                     }
                 }
 
@@ -777,7 +863,7 @@ class remotecontrol_handle
                         $aSummary['incomplete_responses'] = SurveyDynamic::model($iSurveyID)->countByAttributes(array('submitdate' => null));
                         $aSummary['full_responses'] = SurveyDynamic::model($iSurveyID)->count();
                     } elseif ($sStatName != 'all') {
-                        return array('status' => 'No available data');
+                        return array('status' => 'No available data', 'error_code' => self::ERR_NO_DATA);
                     }
                 }
 
@@ -787,10 +873,10 @@ class remotecontrol_handle
                     return $aSummary[$sStatName];
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -803,7 +889,9 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param integer $iSurveyID ID of the Survey for which a survey participant list will be created
      * @param string $sLanguage  A valid language shortcut to add to the current Survey. If the language already exists no error will be given.
-     * @return array Status=>OK when successful, otherwise the error description
+     * @return array On success: array with 'status' => 'OK'. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_INVALID_LANGUAGE, ERR_CREATION_FAILED.
      */
     public function add_language($sSessionKey, $iSurveyID, $sLanguage)
     {
@@ -811,14 +899,14 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (is_null($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveysettings', 'update')) {
                 Yii::app()->loadHelper('surveytranslator');
                 $aLanguages = getLanguageData();
 
                 if (!isset($aLanguages[$sLanguage])) {
-                    return array('status' => 'Invalid language');
+                    return array('status' => 'Invalid language', 'error_code' => self::ERR_INVALID_LANGUAGE);
                 }
                 $oSurvey = Survey::model()->findByPk($iSurveyID);
                 if ($sLanguage == $oSurvey->language) {
@@ -846,10 +934,10 @@ class remotecontrol_handle
                     fixLanguageConsistency($iSurveyID, $sLanguage);
                     return array('status' => 'OK');
                 } catch (Exception $e) {
-                    return array('status' => 'Error');
+                    return array('status' => 'Error', 'error_code' => self::ERR_CREATION_FAILED);
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         }
         return null;
@@ -862,7 +950,9 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param integer $iSurveyID ID of the Survey for which a survey participant list will be created
      * @param string $sLanguage A valid language shortcut to delete from the current Survey. If the language does not exist in that Survey no error will be given.
-     * @return array Status=>OK when successful, otherwise the error description
+     * @return array On success: array with 'status' => 'OK'. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_INVALID_LANGUAGE, ERR_CANNOT_REMOVE_BASE_LANG, ERR_CREATION_FAILED.
      */
     public function delete_language($sSessionKey, $iSurveyID, $sLanguage)
     {
@@ -870,7 +960,7 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (is_null($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveysettings', 'update')) {
@@ -878,11 +968,11 @@ class remotecontrol_handle
                 $aLanguages = getLanguageData();
 
                 if (!isset($aLanguages[$sLanguage])) {
-                    return array('status' => 'Invalid language');
+                    return array('status' => 'Invalid language', 'error_code' => self::ERR_INVALID_LANGUAGE);
                 }
                 $oSurvey = Survey::model()->findByPk($iSurveyID);
                 if ($sLanguage == $oSurvey->language) {
-                    return array('status' => 'Cannot remove base language');
+                    return array('status' => 'Cannot remove base language', 'error_code' => self::ERR_CANNOT_REMOVE_BASE_LANG);
                 }
                 $aLanguages = $oSurvey->getAdditionalLanguages();
                 $iLanguageKey = array_search($sLanguage, $aLanguages, true);
@@ -894,10 +984,10 @@ class remotecontrol_handle
                     cleanLanguagesFromSurvey($iSurveyID, $oSurvey->additional_languages);
                     return array('status' => 'OK');
                 } catch (Exception $e) {
-                    return array('status' => 'Error');
+                    return array('status' => 'Error', 'error_code' => self::ERR_CREATION_FAILED);
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         }
         return null;
@@ -913,7 +1003,8 @@ class remotecontrol_handle
      * @param int $iSurveyID ID of the Survey
      * @param array|null $aSurveyLocaleSettings (optional) Properties to get, default to all attributes
      * @param string|null $sLang (optional) Language to use, default to Survey->language
-     * @return array in case of success The requested values
+     * @return array On success: the requested language properties. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function get_language_properties($sSessionKey, $iSurveyID, $aSurveyLocaleSettings = null, $sLang = null)
     {
@@ -922,7 +1013,7 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveylocale', 'read')) {
                 $aBasicDestinationFields = SurveyLanguageSetting::model()->tableSchema->columnNames;
@@ -940,7 +1031,7 @@ class remotecontrol_handle
                 $aResult = array();
 
                 if (empty($aSurveyLocaleSettings)) {
-                    return array('status' => 'No valid Data');
+                    return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 foreach ($aSurveyLocaleSettings as $sPropertyName) {
@@ -949,10 +1040,10 @@ class remotecontrol_handle
                 }
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -970,7 +1061,10 @@ class remotecontrol_handle
      * @param integer $iSurveyID  - ID of the Survey
      * @param struct $aSurveyLocaleData - An array with the particular fieldnames as keys and their values to set on that particular survey
      * @param string $sLanguage - Optional - Language to update  - if not given the base language of the particular survey is used
-     * @return array in case of success 'status'=>'OK', when save successful otherwise error text.
+     * @return array On success: map of field names to save result (bool) plus 'status' => 'OK'.
+     *              On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_INVALID_LANGUAGE,
+     *              ERR_NO_DATA, ERR_NO_PERMISSION.
      */
     public function set_language_properties($sSessionKey, $iSurveyID, $aSurveyLocaleData, $sLanguage = null)
     {
@@ -979,7 +1073,7 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (is_null($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (is_null($sLanguage)) {
@@ -987,7 +1081,7 @@ class remotecontrol_handle
             }
 
             if (!array_key_exists($sLanguage, getLanguageDataRestricted())) {
-                return array('status' => 'Error: Invalid language');
+                return array('status' => 'Error: Invalid language', 'error_code' => self::ERR_INVALID_LANGUAGE);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveylocale', 'update')) {
@@ -1005,7 +1099,7 @@ class remotecontrol_handle
                 $aResult = array();
 
                 if (empty($aSurveyLocaleData)) {
-                    return array('status' => 'No valid Data');
+                    return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 foreach ($aSurveyLocaleData as $sFieldName => $sValue) {
@@ -1025,10 +1119,10 @@ class remotecontrol_handle
                 $aResult['status'] = 'OK';
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -1045,27 +1139,29 @@ class remotecontrol_handle
      * @param int $iSurveyID ID of the Survey to add the group
      * @param string $sGroupTitle Name of the group
      * @param string $sGroupDescription     Optional description of the group
-     * @return array|int The id of the new group - Or status
+     * @return array|int On success: new group ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_SURVEY_ACTIVE, ERR_CREATION_FAILED.
      */
     public function add_group($sSessionKey, $iSurveyID, $sGroupTitle, $sGroupDescription = '')
     {
         if ($this->_checkSessionKey($sSessionKey)) {
-            if (Permission::model()->hasSurveyPermission($iSurveyID, 'survey', 'update')) {
+            if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'create')) {
                 $iSurveyID = (int) $iSurveyID;
                 $oSurvey = Survey::model()->findByPk($iSurveyID);
                 if (!isset($oSurvey)) {
-                    return array('status' => 'Error: Invalid survey ID');
+                    return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
                 }
 
                 if ($oSurvey->isActive) {
-                    return array('status' => 'Error:Survey is active and not editable');
+                    return array('status' => 'Error:Survey is active and not editable', 'error_code' => self::ERR_SURVEY_ACTIVE);
                 }
 
                 $oGroup = new QuestionGroup();
                 $oGroup->sid = $iSurveyID;
                 $oGroup->group_order = getMaxGroupOrder($iSurveyID);
                 if (!$oGroup->save()) {
-                    return array('status' => 'Creation Failed');
+                    return array('status' => 'Creation Failed', 'error_code' => self::ERR_CREATION_FAILED);
                 }
 
                 $oQuestionGroupL10n = new QuestionGroupL10n();
@@ -1077,13 +1173,13 @@ class remotecontrol_handle
                 if ($oQuestionGroupL10n->save()) {
                     return (int) $oGroup->gid;
                 } else {
-                    return array('status' => 'Creation Failed');
+                    return array('status' => 'Creation Failed', 'error_code' => self::ERR_CREATION_FAILED);
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -1096,18 +1192,20 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID ID of the Survey that the group belongs
      * @param int $iGroupID ID of the group to delete
-     * @return array|int The ID of the deleted group or status
+     * @return array|int On success: deleted group ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_INVALID_GROUP,
+     *              ERR_NO_PERMISSION, ERR_SURVEY_ACTIVE, ERR_DEPENDENCIES, ERR_DELETION_FAILED.
      */
     public function delete_group($sSessionKey, $iSurveyID, $iGroupID)
     {
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $iGroupID = (int) $iGroupID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (!isset($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
 
         /*
@@ -1116,24 +1214,24 @@ class remotecontrol_handle
          */
         $oGroup = QuestionGroup::model()->findByAttributes(array('gid' => $iGroupID, 'sid' => $iSurveyID));
         if (!isset($oGroup)) {
-            return array('status' => 'Error: Invalid group ID');
+            return array('status' => 'Error: Invalid group ID', 'error_code' => self::ERR_INVALID_GROUP);
         }
         if (!Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'delete')) {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
         if ($oSurvey->isActive) {
-            return array('status' => 'Error:Survey is active and not editable');
+            return array('status' => 'Error:Survey is active and not editable', 'error_code' => self::ERR_SURVEY_ACTIVE);
         }
         $depented_on = getGroupDepsForConditions($oGroup->sid, 'all', $iGroupID, 'by-targgid');
         if (isset($depented_on)) {
-            return array('status' => 'Group with depencdencies - deletion not allowed');
+            return array('status' => 'Group with depencdencies - deletion not allowed', 'error_code' => self::ERR_DEPENDENCIES);
         }
         $iGroupsDeleted = QuestionGroup::deleteWithDependency($iGroupID);
         if ($iGroupsDeleted === 1) {
             QuestionGroup::model()->updateGroupOrder($iSurveyID);
             return (int) $iGroupID;
         } else {
-            return array('status' => 'Group deletion failed');
+            return array('status' => 'Group deletion failed', 'error_code' => self::ERR_DELETION_FAILED);
         }
     }
 
@@ -1147,7 +1245,9 @@ class remotecontrol_handle
      * @param string $sImportDataType  lsg,csv
      * @param string $sNewGroupName  Optional new name for the group in the survey's base language
      * @param string $sNewGroupDescription  Optional new description for the group in the survey's base language
-     * @return array|integer iGroupID  - ID of the new group or status
+     * @return array|int On success: new group ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_SURVEY_ACTIVE, ERR_INVALID_EXTENSION, ERR_INVALID_XML, ERR_CREATION_FAILED.
      */
     public function import_group($sSessionKey, $iSurveyID, $sImportData, $sImportDataType, $sNewGroupName = null, $sNewGroupDescription = null)
     {
@@ -1156,16 +1256,16 @@ class remotecontrol_handle
             $sImportData = (string) $sImportData;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'import')) {
                 if ($oSurvey->isActive) {
-                    return array('status' => 'Error:Survey is active and not editable');
+                    return array('status' => 'Error:Survey is active and not editable', 'error_code' => self::ERR_SURVEY_ACTIVE);
                 }
 
                 if (!in_array($sImportDataType, array('csv', 'lsg'))) {
-                    return array('status' => 'Invalid extension');
+                    return array('status' => 'Invalid extension', 'error_code' => self::ERR_INVALID_EXTENSION);
                 }
                 libxml_use_internal_errors(true);
                 Yii::app()->loadHelper('admin.import');
@@ -1174,31 +1274,22 @@ class remotecontrol_handle
                 file_put_contents($sFullFilePath, base64_decode(chunk_split($sImportData)));
 
                 if (strtolower($sImportDataType) == 'lsg') {
-                    if (\PHP_VERSION_ID < 80000) {
-                        $bOldEntityLoaderState = libxml_disable_entity_loader(true);  // @see: http://phpsecurity.readthedocs.io/en/latest/Injection-Attacks.html#xml-external-entity-injection
-                    }
                     $sXMLdata = file_get_contents($sFullFilePath);
                     $xml = @simplexml_load_string($sXMLdata, 'SimpleXMLElement', LIBXML_NONET);
                     if (!$xml) {
                         unlink($sFullFilePath);
-                        if (\PHP_VERSION_ID < 80000) {
-                            libxml_disable_entity_loader($bOldEntityLoaderState);  // Put back entity loader to its original state, to avoid contagion to other applications on the server
-                        }
-                        return array('status' => 'Error: Invalid LimeSurvey group structure XML ');
+                        return array('status' => 'Error: Invalid LimeSurvey group structure XML ', 'error_code' => self::ERR_INVALID_XML);
                     }
                     $aImportResults = XMLImportGroup($sFullFilePath, $iSurveyID, true);
                 } else {
-                    return array('status' => 'Invalid extension');
+                    return array('status' => 'Invalid extension', 'error_code' => self::ERR_INVALID_EXTENSION);
                 }
                 // just for symmetry!
 
                 unlink($sFullFilePath);
 
                 if (isset($aImportResults['fatalerror'])) {
-                    if (\PHP_VERSION_ID < 80000) {
-                        libxml_disable_entity_loader($bOldEntityLoaderState);  // Put back entity loader to its original state, to avoid contagion to other applications on the server
-                    }
-                    return array('status' => 'Error: ' . $aImportResults['fatalerror']);
+                    return array('status' => 'Error: ' . $aImportResults['fatalerror'], 'error_code' => self::ERR_CREATION_FAILED);
                 } else {
                     $iNewgid = $aImportResults['newgid'];
 
@@ -1217,16 +1308,13 @@ class remotecontrol_handle
                     } catch (Exception $e) {
                         // no need to throw exception
                     }
-                    if (\PHP_VERSION_ID < 80000) {
-                        libxml_disable_entity_loader($bOldEntityLoaderState);  // Put back entity loader to its original state, to avoid contagion to other applications on the server
-                    }
                     return (int) $aImportResults['newgid'];
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -1236,13 +1324,14 @@ class remotecontrol_handle
      * @param string $sSessionKey
      * @param int $iSurveyID
      * @param string $sToken
-     * @return array
+     * @return array On success: list of response IDs. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_PERMISSION.
      */
     public function get_response_ids($sSessionKey, $iSurveyID, $sToken)
     {
         if ($this->_checkSessionKey($sSessionKey)) {
             if (!Permission::model()->hasSurveyPermission($iSurveyID, 'responses', 'read')) {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
             $iSurveyID = (int) $iSurveyID;
             $responses = SurveyDynamic::model($iSurveyID)->findAllByAttributes(array('token' => $sToken));
@@ -1252,7 +1341,7 @@ class remotecontrol_handle
             }
             return $result;
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -1267,7 +1356,9 @@ class remotecontrol_handle
      * @param int $iGroupID Id of the group to get properties of
      * @param array  $aGroupSettings The properties to get
      * @param string $sLanguage Optional parameter language for multilingual groups
-     * @return array in case of success the requested values in array
+     * @return array On success: the requested group properties. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_GROUP, ERR_INVALID_LANGUAGE,
+     *              ERR_NO_DATA, ERR_NO_PERMISSION.
      */
     public function get_group_properties($sSessionKey, $iGroupID, $aGroupSettings = null, $sLanguage = null)
     {
@@ -1275,7 +1366,7 @@ class remotecontrol_handle
             $iGroupID = (int) $iGroupID;
             $oGroup = QuestionGroup::model()->with('questiongroupl10ns')->findByAttributes(array('gid' => $iGroupID));
             if (!isset($oGroup)) {
-                return array('status' => 'Error: Invalid group ID');
+                return array('status' => 'Error: Invalid group ID', 'error_code' => self::ERR_INVALID_GROUP);
             }
 
             if (Permission::model()->hasSurveyPermission($oGroup->sid, 'survey', 'read')) {
@@ -1285,7 +1376,7 @@ class remotecontrol_handle
                 }
 
                 if (!array_key_exists($sLanguage, getLanguageDataRestricted())) {
-                    return array('status' => 'Error: Invalid language');
+                    return array('status' => 'Error: Invalid language', 'error_code' => self::ERR_INVALID_LANGUAGE);
                 }
 
                 $aBasicDestinationFields = QuestionGroup::model()->tableSchema->columnNames;
@@ -1298,7 +1389,7 @@ class remotecontrol_handle
                 }
 
                 if (empty($aGroupSettings)) {
-                    return array('status' => 'No valid Data');
+                    return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 foreach ($aGroupSettings as $sGroupSetting) {
@@ -1313,10 +1404,10 @@ class remotecontrol_handle
                 }
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -1328,12 +1419,14 @@ class remotecontrol_handle
      * Some attribute can not be set
      * * sid
      * * gid
+     * * in the questiongroupl10ns data: everything but group_name and description
      *
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param integer $iGroupID  - ID of the Group
      * @param array $aGroupData - An array with the particular fieldnames as keys and their values to set on that particular survey
-     * @return array Of succeeded and failed modifications according to internal validation.
+     * @return array On success: map of field names to save result (bool). On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_GROUP, ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function set_group_properties($sSessionKey, $iGroupID, $aGroupData)
     {
@@ -1341,9 +1434,10 @@ class remotecontrol_handle
             $iGroupID = (int) $iGroupID;
             $oGroup = QuestionGroup::model()->with('questiongroupl10ns')->findByAttributes(array('gid' => $iGroupID));
             if (is_null($oGroup)) {
-                return array('status' => 'Error: Invalid group ID');
+                return array('status' => 'Error: Invalid group ID', 'error_code' => self::ERR_INVALID_GROUP);
             }
             if (Permission::model()->hasSurveyPermission($oGroup->sid, 'surveycontent', 'update')) {
+                EmCacheHelper::flushAtEndOfRequest();
                 $aResult = array();
                 // Remove fields that may not be modified
                 unset($aGroupData['sid']);
@@ -1361,7 +1455,8 @@ class remotecontrol_handle
 
                 // Process L10n data
                 if (!empty($aGroupData['questiongroupl10ns']) && is_array($aGroupData['questiongroupl10ns'])) {
-                    $aL10nDestinationFields = array_flip(QuestionGroupL10n::model()->tableSchema->columnNames);
+                    // Only the texts can be set: The gid and language must not move the row to another group
+                    $aL10nDestinationFields = array_flip(['group_name', 'description']);
                     foreach ($aGroupData['questiongroupl10ns'] as $language => $aLanguageData) {
                         // Get existing L10n data or create new
                         if (isset($oGroup->questiongroupl10ns[$language])) {
@@ -1410,7 +1505,7 @@ class remotecontrol_handle
                 $aGroupAttributes = $oGroup->getAttributes();
                 if (empty($aGroupData)) {
                     if (empty($aResult)) {
-                        return array('status' => 'No valid Data');
+                        return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                     } else {
                         return $aResult;
                     }
@@ -1445,10 +1540,10 @@ class remotecontrol_handle
                 }
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -1462,7 +1557,9 @@ class remotecontrol_handle
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param int $iQuestionID ID of the Question to delete
-     * @return array|int ID of the deleted Question or status
+     * @return array|int On success: deleted question ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_QUESTION, ERR_NO_PERMISSION,
+     *              ERR_SURVEY_ACTIVE, ERR_DEPENDENCIES, ERR_CREATION_FAILED.
      */
     public function delete_question($sSessionKey, $iQuestionID)
     {
@@ -1470,7 +1567,7 @@ class remotecontrol_handle
             $iQuestionID = (int) $iQuestionID;
             $oQuestion = Question::model()->findByPk($iQuestionID);
             if (!isset($oQuestion)) {
-                return array('status' => 'Error: Invalid question ID');
+                return array('status' => 'Error: Invalid question ID', 'error_code' => self::ERR_INVALID_QUESTION);
             }
 
             $iSurveyID = $oQuestion['sid'];
@@ -1479,12 +1576,12 @@ class remotecontrol_handle
                 $oSurvey = Survey::model()->findByPk($iSurveyID);
 
                 if ($oSurvey->isActive) {
-                    return array('status' => 'Survey is active and not editable');
+                    return array('status' => 'Survey is active and not editable', 'error_code' => self::ERR_SURVEY_ACTIVE);
                 }
 
                 $oCondition = Condition::model()->findAllByAttributes(array('cqid' => $iQuestionID));
                 if (count($oCondition) > 0) {
-                    return array('status' => 'Cannot delete Question. Others rely on this question');
+                    return array('status' => 'Cannot delete Question. Others rely on this question', 'error_code' => self::ERR_DEPENDENCIES);
                 }
 
                 LimeExpressionManager::RevertUpgradeConditionsToRelevance(null, $iQuestionID);
@@ -1493,13 +1590,13 @@ class remotecontrol_handle
                     $oQuestion->delete();
                     return (int) $iQuestionID;
                 } catch (Exception $e) {
-                    return array('status' => $e->getMessage());
+                    return array('status' => $e->getMessage(), 'error_code' => self::ERR_CREATION_FAILED);
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -1518,35 +1615,33 @@ class remotecontrol_handle
      * @param string $sNewQuestionTitle  (optional) new title for the question
      * @param string $sNewqQuestion (optional) new question text
      * @param string $sNewQuestionHelp (optional) new question help text
-     * @return array|integer The id of the new question in case of success. Array if errors
+     * @return array|int On success: new question ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_SURVEY_ACTIVE, ERR_INVALID_GROUP, ERR_ALREADY_EXISTS, ERR_INVALID_EXTENSION, ERR_INVALID_XML,
+     *              ERR_CREATION_FAILED, ERR_UPDATE_FAILED.
      */
     public function import_question($sSessionKey, $iSurveyID, $iGroupID, $sImportData, $sImportDataType, $sMandatory = 'N', $sNewQuestionTitle = null, $sNewqQuestion = null, $sNewQuestionHelp = null)
     {
         $bOldEntityLoaderState = null;
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $iGroupID = (int) $iGroupID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (!isset($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
         if (!Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'update') && !Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'import')) {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
         if ($oSurvey->isActive) {
-            return array('status' => 'Error:Survey is Active and not editable');
+            return array('status' => 'Error:Survey is Active and not editable', 'error_code' => self::ERR_SURVEY_ACTIVE);
         }
 
-        $oGroup = QuestionGroup::model()->findByAttributes(array('gid' => $iGroupID));
+        $oGroup = QuestionGroup::model()->findByAttributes(array('gid' => $iGroupID, 'sid' => $iSurveyID));
         if (!isset($oGroup)) {
-            return array('status' => 'Error: Invalid group ID');
-        }
-
-        $sGroupSurveyID = $oGroup['sid'];
-        if ($sGroupSurveyID != $iSurveyID) {
-            return array('status' => 'Error: Missmatch in surveyid and groupid');
+            return array('status' => 'Error: Invalid group ID', 'error_code' => self::ERR_INVALID_GROUP);
         }
         /* Check unicity of title, and set autorename to true if it's set */
         $importOptions = ['autorename' => false];
@@ -1559,13 +1654,13 @@ class remotecontrol_handle
                 )
             ));
             if ($countQuestionTitle > 0) {
-                return array('status' => 'Error: Question title already exist in this survey.');
+                return array('status' => 'Error: Question title already exist in this survey.', 'error_code' => self::ERR_ALREADY_EXISTS);
             }
             /* This allow import with existing title */
             $importOptions = ['autorename' => true];
         }
         if (!strtolower($sImportDataType) == 'lsq') {
-            return array('status' => 'Invalid extension');
+            return array('status' => 'Invalid extension', 'error_code' => self::ERR_INVALID_EXTENSION);
         }
 
         libxml_use_internal_errors(true);
@@ -1576,36 +1671,21 @@ class remotecontrol_handle
         file_put_contents($sFullFilePath, base64_decode(chunk_split($sImportData)));
 
         if (strtolower($sImportDataType) == 'lsq') {
-            if (\PHP_VERSION_ID < 80000) {
-                $bOldEntityLoaderState = libxml_disable_entity_loader(true);  // @see: http://phpsecurity.readthedocs.io/en/latest/Injection-Attacks.html#xml-external-entity-injection
-            }
             $sXMLdata = file_get_contents($sFullFilePath);
             $xml = @simplexml_load_string($sXMLdata, 'SimpleXMLElement', LIBXML_NONET);
             if (!$xml) {
                 unlink($sFullFilePath);
-                if (\PHP_VERSION_ID < 80000) {
-                    libxml_disable_entity_loader($bOldEntityLoaderState);  // Put back entity loader to its original state, to avoid contagion to other applications on the server
-                }
-                return array('status' => 'Error: Invalid LimeSurvey question structure XML ');
+                return array('status' => 'Error: Invalid LimeSurvey question structure XML ', 'error_code' => self::ERR_INVALID_XML);
             }
             $aImportResults = XMLImportQuestion($sFullFilePath, $iSurveyID, $iGroupID, $importOptions);
         } else {
-            if (\PHP_VERSION_ID < 80000) {
-                libxml_disable_entity_loader($bOldEntityLoaderState);  // Put back entity loader to its original state, to avoid contagion to other applications on the server
-            }
-            return array('status' => 'Really Invalid extension');  // just for symmetry!
+            return array('status' => 'Really Invalid extension', 'error_code' => self::ERR_INVALID_EXTENSION);
         }
         unlink($sFullFilePath);
         $iNewqid = 0;
         if (isset($aImportResults['fatalerror'])) {
-            if (\PHP_VERSION_ID < 80000) {
-                libxml_disable_entity_loader($bOldEntityLoaderState);  // Put back entity loader to its original state, to avoid contagion to other applications on the server
-            }
-            return array('status' => 'Error: ' . $aImportResults['fatalerror']);
+            return array('status' => 'Error: ' . $aImportResults['fatalerror'], 'error_code' => self::ERR_CREATION_FAILED);
         } else {
-            if (\PHP_VERSION_ID < 80000) {
-                libxml_disable_entity_loader($bOldEntityLoaderState);  // Put back entity loader to its original state, to avoid contagion to other applications on the server
-            }
             fixLanguageConsistency($iSurveyID);
 
             $iNewqid = $aImportResults['newqid'];
@@ -1624,7 +1704,8 @@ class remotecontrol_handle
             if (!$oQuestion->save()) {
                 return array(
                     'status' => 'Error when update question',
-                    'errors' => $oQuestion->getErrors()
+                    'errors' => $oQuestion->getErrors(),
+                    'error_code' => self::ERR_UPDATE_FAILED
                 );
             }
 
@@ -1648,7 +1729,8 @@ class remotecontrol_handle
             if (!empty($errors)) {
                 return array(
                     'status' => 'Error when update question',
-                    'errors' => $errors
+                    'errors' => $errors,
+                    'error_code' => self::ERR_UPDATE_FAILED
                 );
             }
 
@@ -1657,17 +1739,24 @@ class remotecontrol_handle
     }
 
     /**
-     * Get properties of a question in a survey.
+     * Retrieve requested properties for a specific survey question.
      *
-     * @see \Question for available properties.
-     * Some more properties are available_answers, subquestions, attributes, attributes_lang, answeroptions, answeroptions_multiscale, defaultvalue
+     * Returns an associative array mapping requested property names to their values.
+     * Supported special properties include `available_answers`, `subquestions`, `attributes`,
+     * `attributes_lang`, `answeroptions`, `answeroptions_multiscale`, and `defaultvalue`.
+     * `available_answers` and `answeroptions` (for dual scale questions: each scale of it) are
+     * returned as objects keyed by code, so numeric codes like 0, 1, 2 are kept in JSON.
+     * XML-RPC encodes these objects like arrays (see BigData::xmlrpc_echo()).
+     * On error or permission/session failure the method returns an array with a `status` message.
      *
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param int $iQuestionID ID of the question to get properties
      * @param array $aQuestionSettings (optional) properties to get, default to all
      * @param string $sLanguage (optional) parameter language for multilingual questions, default are \Survey->language
-     * @return array The requested values
+     * @return array On success: the requested question properties. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_QUESTION, ERR_INVALID_LANGUAGE,
+     *              ERR_NO_DATA, ERR_NO_PERMISSION.
      */
     public function get_question_properties($sSessionKey, $iQuestionID, $aQuestionSettings = null, $sLanguage = null)
     {
@@ -1676,7 +1765,7 @@ class remotecontrol_handle
             Yii::app()->loadHelper('surveytranslator');
             $oQuestion = Question::model()->findByAttributes(array('qid' => $iQuestionID));
             if (!isset($oQuestion)) {
-                return array('status' => 'Error: Invalid questionid');
+                return array('status' => 'Error: Invalid questionid', 'error_code' => self::ERR_INVALID_QUESTION);
             }
             $iSurveyID = $oQuestion->sid;
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'read')) {
@@ -1685,16 +1774,16 @@ class remotecontrol_handle
                 }
 
                 if (!array_key_exists($sLanguage, getLanguageDataRestricted())) {
-                    return array('status' => 'Error: Invalid language');
+                    return array('status' => 'Error: Invalid language', 'error_code' => self::ERR_INVALID_LANGUAGE);
                 }
 
                 $oQuestion = Question::model()->with('questionl10ns')
-                    ->find(
-                        't.qid = :qid and questionl10ns.language = :language',
-                        array(':qid' => $iQuestionID, ':language' => $sLanguage)
-                    );
+                                              ->find(
+                                                  't.qid = :qid and questionl10ns.language = :language',
+                                                  array(':qid' => $iQuestionID, ':language' => $sLanguage)
+                                              );
                 if (!isset($oQuestion)) {
-                    return array('status' => 'Error: Invalid questionid');
+                    return array('status' => 'Error: Invalid questionid', 'error_code' => self::ERR_INVALID_QUESTION);
                 }
 
                 $aBasicDestinationFields = Question::model()->tableSchema->columnNames;
@@ -1704,7 +1793,7 @@ class remotecontrol_handle
                 array_push($aBasicDestinationFields, 'script');
                 /* Push questionl10ns data but complete */
                 array_push($aBasicDestinationFields, 'questionl10ns');
-                /* Other fileds */
+                /* Other fields */
                 array_push($aBasicDestinationFields, 'available_answers');
                 array_push($aBasicDestinationFields, 'subquestions');
                 array_push($aBasicDestinationFields, 'attributes');
@@ -1724,18 +1813,18 @@ class remotecontrol_handle
                 }
 
                 if (empty($aQuestionSettings)) {
-                    return array('status' => 'No valid Data');
+                    return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 $aResult = array();
                 foreach ($aQuestionSettings as $sPropertyName) {
                     if ($sPropertyName == 'available_answers' || $sPropertyName == 'subquestions') {
                         $oSubQuestions = Question::model()->with('questionl10ns')
-                            ->findAll(
-                                't.parent_qid = :parent_qid and questionl10ns.language = :language',
-                                array(':parent_qid' => $iQuestionID, ':language' => $sLanguage),
-                                array('order' => 'title')
-                            );
+                                                          ->findAll(array(
+                                                              'condition' => 't.parent_qid = :parent_qid and questionl10ns.language = :language',
+                                                              'params' => array(':parent_qid' => $iQuestionID, ':language' => $sLanguage),
+                                                              'order' => 't.title',
+                                                          ));
 
                         if (count($oSubQuestions) > 0) {
                             $aData = array();
@@ -1749,7 +1838,8 @@ class remotecontrol_handle
                                 }
                             }
 
-                            $aResult[$sPropertyName] = $aData;
+                            // Keyed by subquestion code: An object, so numeric codes (0, 1, ...) don't turn it into a list
+                            $aResult[$sPropertyName] = $sPropertyName == 'available_answers' ? (object) $aData : $aData;
                         } else {
                             $aResult[$sPropertyName] = 'No available answers';
                         }
@@ -1785,11 +1875,11 @@ class remotecontrol_handle
                         }
                     } elseif ($sPropertyName == 'answeroptions') {
                         $oAttributes = Answer::model()->with('answerl10ns')
-                            ->findAll(
-                                't.qid = :qid and answerl10ns.language = :language',
-                                array(':qid' => $iQuestionID, ':language' => $sLanguage),
-                                array('order' => 'sortorder')
-                            );
+                                                      ->findAll(
+                                                          't.qid = :qid and answerl10ns.language = :language',
+                                                          array(':qid' => $iQuestionID, ':language' => $sLanguage),
+                                                          array('order' => 'sortorder')
+                                                      );
                         if (count($oAttributes) > 0) {
                             $aData = array();
                             foreach ($oAttributes as $oAttribute) {
@@ -1798,17 +1888,18 @@ class remotecontrol_handle
                                 $aData[$oAttribute['code']]['scale_id'] = $oAttribute['scale_id'];
                                 $aData[$oAttribute['code']]['order'] = $oAttribute['sortorder'];
                             }
-                            $aResult['answeroptions'] = $aData;
+                            // Keyed by answer code: An object, so numeric codes (0, 1, ...) don't turn it into a list
+                            $aResult['answeroptions'] = (object) $aData;
                         } else {
                             $aResult['answeroptions'] = 'No available answer options';
                         }
                     } elseif ($sPropertyName == 'answeroptions_multiscale') {
                         $oAttributes = \Answer::model()->with('answerl10ns')
-                            ->findAll(
-                                't.qid = :qid and answerl10ns.language = :language',
-                                array(':qid' => $iQuestionID, ':language' => $sLanguage),
-                                array('order' => 'sortorder')
-                            );
+                                                       ->findAll(
+                                                           't.qid = :qid and answerl10ns.language = :language',
+                                                           array(':qid' => $iQuestionID, ':language' => $sLanguage),
+                                                           array('order' => 'sortorder')
+                                                       );
 
                         if (count($oAttributes) > 0) {
                             $aData = array();
@@ -1819,17 +1910,22 @@ class remotecontrol_handle
                                 $aData[$oAttribute['scale_id']][$oAttribute['code']]['scale_id'] = $oAttribute['scale_id'];
                                 $aData[$oAttribute['scale_id']][$oAttribute['code']]['order'] = $oAttribute['sortorder'];
                             }
-                            $aResult['answeroptions'] = $aData;
+                            // Each scale is keyed by answer code: An object, so numeric codes (0, 1, ...) don't turn it into a list
+                            $aResult['answeroptions'] = array_map(function ($aScaleData) {
+                                return (object) $aScaleData;
+                            }, $aData);
                         } else {
                             $aResult['answeroptions'] = 'No available answer options';
                         }
                     } elseif ($sPropertyName == 'defaultvalue') {
-                        $aResult['defaultvalue'] = DefaultValue::model()->with('defaultvaluel10ns')
-                            ->find(
-                                'qid = :qid AND defaultvaluel10ns.language = :language',
-                                array(':qid' => $iQuestionID, ':language' => $sLanguage)
-                            )
-                            ->defaultvalue;
+                        $oDefaultValue = DefaultValue::model()->with('defaultvaluel10ns')
+                                                                        ->find(
+                                                                            'qid = :qid AND defaultvaluel10ns.language = :language',
+                                                                            array(':qid' => $iQuestionID, ':language' => $sLanguage)
+                                                                        );
+                        $aResult['defaultvalue'] = ($oDefaultValue !== null && isset($oDefaultValue->defaultvaluel10ns[$sLanguage]))
+                            ? $oDefaultValue->defaultvaluel10ns[$sLanguage]->defaultvalue
+                            : null;
                     } elseif ($sPropertyName == 'question' || $sPropertyName == 'help' || $sPropertyName == 'script') {
                         $aResult[$sPropertyName] = $oQuestion->questionl10ns[$sLanguage]->$sPropertyName;
                     } elseif ($sPropertyName == 'questionl10ns') {
@@ -1840,17 +1936,26 @@ class remotecontrol_handle
                 }
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
     /**
      * Set question properties.
      *
-     * @see \Question for available properties.
+     * 'question' and 'help' are localized fields stored per language in the question_l10ns table,
+     * not columns of the questions table. They can be set in $aQuestionData in two ways:
+     * * Simple form: pass 'question' and/or 'help' directly in $aQuestionData, together with either
+     *   the $sLanguage parameter or a 'language' key in $aQuestionData to select which language they
+     *   apply to (the 'language' key takes precedence over $sLanguage when both are given). Any of
+     *   'question'/'help' left unset keeps its current value for that language.
+     * * Multi-language form: pass 'questionl10ns' as an array keyed by language code, each value being
+     *   an associative array of question_l10ns fieldnames ('question', 'help' and 'script') to set for that language.
+     *
+     * @see \Question for other available properties.
      *
      * Restricted properties:
      * * qid
@@ -1859,14 +1964,23 @@ class remotecontrol_handle
      * * parent_qid
      * * language
      * * type
-     * * question_order in some condition (with dependecies)
+     * * question_order in some condition (with dependencies)
      *
      * @access public
      * @param string $sSessionKey Auth credentials
-     * @param integer $iQuestionID  - ID of the question
-     * @param array $aQuestionData - An array with the particular fieldnames as keys and their values to set on that particular question
-     * @param string $sLanguage Optional parameter language for multilingual questions
-     * @return array Of succeeded and failed modifications according to internal validation.
+     * @param integer $iQuestionID - ID of the question
+     * @param array $aQuestionData - An array with the particular fieldnames as keys and their values to set on
+     *              that particular question. May include 'question', 'help' and/or 'questionl10ns' (see above).
+     * @param string|null $sLanguage Optional. Language to apply 'question'/'help' to when $aQuestionData has no
+     *              'language' key. Defaults to the survey's base language when omitted.
+     * @return array On success: one entry per field that was attempted, keyed by fieldname. Each value is
+     *              true/false for whether that field's save succeeded, except it can instead be a string
+     *              explaining why nothing was saved (e.g. 'question_order' blocked by dependencies, or
+     *              'Empty question L10n data'). Localized fields are nested as
+     *              'questionl10ns' => [language => [fieldname => bool|string]].
+     *              On failure: array with 'status' and 'error_code' keys. Possible error codes:
+     *              ERR_INVALID_SESSION, ERR_INVALID_GROUP, ERR_INVALID_LANGUAGE, ERR_INVALID_QUESTION,
+     *              ERR_NO_DATA, ERR_NO_PERMISSION.
      */
     public function set_question_properties($sSessionKey, $iQuestionID, $aQuestionData, $sLanguage = null)
     {
@@ -1875,7 +1989,7 @@ class remotecontrol_handle
             $iQuestionID = (int) $iQuestionID;
             $oQuestion = Question::model()->with('questionl10ns')->findByAttributes(array('qid' => $iQuestionID));
             if (is_null($oQuestion)) {
-                return array('status' => 'Error: Invalid group ID');
+                return array('status' => 'Error: Invalid group ID', 'error_code' => self::ERR_INVALID_GROUP);
             }
 
             $iSurveyID = $oQuestion->sid;
@@ -1886,27 +2000,36 @@ class remotecontrol_handle
                 }
 
                 if (!array_key_exists($sLanguage, getLanguageDataRestricted())) {
-                    return array('status' => 'Error: Invalid language');
+                    return array('status' => 'Error: Invalid language', 'error_code' => self::ERR_INVALID_LANGUAGE);
                 }
 
+                EmCacheHelper::flushAtEndOfRequest();
                 $oQuestion = Question::model()->findByAttributes(array('qid' => $iQuestionID));
                 if (!isset($oQuestion)) {
-                    return array('status' => 'Error: Invalid questionid');
+                    return array('status' => 'Error: Invalid questionid', 'error_code' => self::ERR_INVALID_QUESTION);
                 }
 
                 // Backwards compatibility for L10n data
-                if (!empty($aQuestionData['language'])) {
-                    $language = $aQuestionData['language'];
+                if (
+                    !empty($aQuestionData['language'])
+                    || array_key_exists('question', $aQuestionData)
+                    || array_key_exists('help', $aQuestionData)
+                ) {
+                    // Fall back to the $sLanguage parameter when no 'language' key is given in $aQuestionData,
+                    // otherwise 'question'/'help' are silently dropped since they are no longer columns of the questions table.
+                    $language = !empty($aQuestionData['language']) ? $aQuestionData['language'] : $sLanguage;
+                    $oExistingQuestionL10n = $oQuestion->questionl10ns[$language] ?? null;
                     $aQuestionData['questionl10ns'][$language] = array(
                         'language' => $language,
-                        'question' => $aQuestionData['question'] ?? '',
-                        'help' => $aQuestionData['help'] ?? '',
+                        'question' => $aQuestionData['question'] ?? ($oExistingQuestionL10n->question ?? ''),
+                        'help' => $aQuestionData['help'] ?? ($oExistingQuestionL10n->help ?? ''),
                     );
                 }
 
                 // Process L10n data
                 if (!empty($aQuestionData['questionl10ns']) && is_array($aQuestionData['questionl10ns'])) {
-                    $aL10nDestinationFields = array_flip(QuestionL10n::model()->tableSchema->columnNames);
+                    // Only the texts can be set: The qid and language must not move the row to another question
+                    $aL10nDestinationFields = array_flip(['question', 'help', 'script']);
                     foreach ($aQuestionData['questionl10ns'] as $language => $aLanguageData) {
                         // Get existing L10n data or create new
                         if (isset($oQuestion->questionl10ns[$language])) {
@@ -1963,7 +2086,7 @@ class remotecontrol_handle
 
                 if (empty($aQuestionData)) {
                     if (empty($aResult)) {
-                        return array('status' => 'No valid Data');
+                        return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                     } else {
                         return $aResult;
                     }
@@ -1997,10 +2120,10 @@ class remotecontrol_handle
                 }
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2009,33 +2132,76 @@ class remotecontrol_handle
     /**
      * Add participants to the survey.
      *
-     * The parameters $aParticipantData is a 2 dimensionnal array containing needed participant data.
-     * @see \Token for all available attribute,
-     * @example : `[ {"email":"me@example.com","lastname":"Bond","firstname":"James"},{"email":"me2@example.com","attribute_1":"example"} ]`
+     * $aParticipantData is a list of participants. Each participant is an array (a JSON object) with the field
+     * names of the survey participant list as keys. Example with two participants:
      *
-     * Returns the inserted data including additional new information like the Token entry ID and the token string. In case of errors in some data, return it in errors.
+     * ```
+     * [
+     *     {
+     *         "firstname": "James",
+     *         "lastname": "Bond",
+     *         "email": "me@example.com"
+     *     },
+     *     {
+     *         "email": "me2@example.com",
+     *         "validuntil": "2030-12-31 23:59:59",
+     *         "attribute_1": "example"
+     *     }
+     * ]
+     * ```
+     *
+     * All fields are optional. Keys that are not a field of the survey participant list are ignored.
+     * The formats below are the same for all languages. The fields and their validation rules:
+     *
+     * * firstname, lastname: Text. HTML tags are removed.
+     * * email: A valid email address, or several addresses separated by a semicolon.
+     * * emailstatus: Text, for example "OK", "bounced" or "OptOut". Defaults to "OK".
+     * * token: Access code with at most 36 characters, unique in the survey. By default only the characters
+     *   0-9, a-z, A-Z, "_", "-" and "~" are kept. It is only used if $bCreateToken is false,
+     *   otherwise the generated access code replaces it.
+     * * language: Language code, for example "en". It has to be one of the languages of the survey.
+     * * blacklisted: "Y" or "N".
+     * * usesleft: Integer. Defaults to 1.
+     * * validfrom, validuntil: Date in UTC in the format "YYYY-MM-DD HH:MM:SS".
+     *   "YYYY-MM-DD HH:MM" and "YYYY-MM-DD" are accepted as well.
+     * * sent, remindersent: "N" or a date in UTC in the format "YYYY-MM-DD HH:MM" (without seconds).
+     * * completed: "N" (not completed, the default), "Y" (completed), "Q" (closed by a quota)
+     *   or the completion date in UTC in the format "YYYY-MM-DD HH:MM" (without seconds).
+     * * remindercount: Integer.
+     * * attribute_1, attribute_2, ...: Text. Only the custom attributes that exist in the survey are saved.
+     *
+     * Returns the list of participants. A participant that was added is returned with all saved fields, including
+     * the participant ID (tid) and the access code (token). A participant with invalid data is not added,
+     * it is returned as it was sent, with the validation messages of each invalid field in an additional "errors" key.
+     * The other participants are still added.
+     *
+     * @see \Token for all fields of the survey participant list
      *
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID ID of the Survey
-     * @param array $aParticipantData Data of the participants to be added
-     * @param bool $bCreateToken Optional - Defaults to true and determins if the access token automatically created
-     * @return array The values added
+     * @param array $aParticipantData List of participants to be added, see the description for the fields
+     * @param bool $bCreateToken Optional - Defaults to true and determines if the access code is created automatically.
+     *                           Pass false to set your own access codes in the "token" field.
+     * @return array On success: list of the participants, each one with the saved data including participant ID
+     *              and access code, or with an "errors" key if its data is invalid.
+     *              On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PARTICIPANT_TABLE, ERR_NO_PERMISSION.
      */
     public function add_participants($sSessionKey, $iSurveyID, $aParticipantData, $bCreateToken = true)
     {
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (is_null($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
 
         if (Permission::model()->hasSurveyPermission($iSurveyID, 'tokens', 'create')) {
             if (!Yii::app()->db->schema->getTable($oSurvey->tokensTableName)) {
-                return array('status' => 'No survey participant list');
+                return array('status' => 'No survey participant list', 'error_code' => self::ERR_NO_PARTICIPANT_TABLE);
             }
             $aDestinationFields = array_flip(Token::model($iSurveyID)->getMetaData()->tableSchema->columnNames);
             foreach ($aParticipantData as &$aParticipant) {
@@ -2052,7 +2218,7 @@ class remotecontrol_handle
             }
             return $aParticipantData;
         } else {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
     }
 
@@ -2065,7 +2231,8 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID ID of the Survey that the participants belong to
      * @param array $aTokenIDs ID of the tokens/participants to delete
-     * @return array Result of deletion
+     * @return array On success: map of token ID to deletion status. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PARTICIPANT_TABLE, ERR_NO_PERMISSION.
      */
     public function delete_participants($sSessionKey, $iSurveyID, $aTokenIDs)
     {
@@ -2073,12 +2240,12 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'tokens', 'delete')) {
                 if (!tableExists("{{tokens_$iSurveyID}}")) {
-                    return array('status' => 'Error: No survey participant list');
+                    return array('status' => 'Error: No survey participant list', 'error_code' => self::ERR_NO_PARTICIPANT_TABLE);
                 }
 
                 $aResult = array();
@@ -2098,10 +2265,10 @@ class remotecontrol_handle
                 }
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2115,7 +2282,9 @@ class remotecontrol_handle
      * @param int $iSurveyID ID of the Survey to get token properties
      * @param array|int $aTokenQueryProperties of participant properties used to query the participant, or the token id as an integer
      * @param array $aTokenProperties The properties to get
-     * @return array The requested values
+     * @return array On success: the requested participant properties. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PARTICIPANT_TABLE,
+     *              ERR_NO_PERMISSION, ERR_NOT_FOUND, ERR_MULTIPLE_MATCHES, ERR_INVALID_TOKEN, ERR_NO_DATA.
      */
     public function get_participant_properties($sSessionKey, $iSurveyID, $aTokenQueryProperties, $aTokenProperties = null)
     {
@@ -2123,20 +2292,20 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $surveyidExists = Survey::model()->findByPk($iSurveyID);
             if (!isset($surveyidExists)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'tokens', 'read')) {
                 if (!tableExists("{{tokens_$iSurveyID}}")) {
-                    return array('status' => 'Error: No survey participant list');
+                    return array('status' => 'Error: No survey participant list', 'error_code' => self::ERR_NO_PARTICIPANT_TABLE);
                 }
 
                 if (is_array($aTokenQueryProperties)) {
                     $tokenCount = Token::model($iSurveyID)->countByAttributes($aTokenQueryProperties);
                     if ($tokenCount == 0) {
-                        return array('status' => 'Error: No results were found based on your attributes.');
+                        return array('status' => 'Error: No results were found based on your attributes.', 'error_code' => self::ERR_NOT_FOUND);
                     } elseif ($tokenCount > 1) {
-                        return array('status' => 'Error: More than 1 result was found based on your attributes.');
+                        return array('status' => 'Error: More than 1 result was found based on your attributes.', 'error_code' => self::ERR_MULTIPLE_MATCHES);
                     }
                     $token = Token::model($iSurveyID)->findByAttributes($aTokenQueryProperties);
                 } else {
@@ -2145,7 +2314,7 @@ class remotecontrol_handle
                     $token = Token::model($iSurveyID)->findByPk($iTokenID);
                 }
                 if (!isset($token)) {
-                    return array('status' => 'Error: Invalid tokenid');
+                    return array('status' => 'Error: Invalid tokenid', 'error_code' => self::ERR_INVALID_TOKEN);
                 }
                 $token->decrypt();
                 if (!empty($aTokenProperties)) {
@@ -2154,30 +2323,50 @@ class remotecontrol_handle
                     $result = $token->attributes;
                 }
                 if (empty($result)) {
-                    return array('status' => 'No valid Data');
+                    return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                 } else {
                     return $result;
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
     /**
      * Set properties of a survey participant (RPC function)
      *
-     * Allow to set properties about a specific participant, only one particpant can be updated.
-     * @see \Token for available properties
+     * Allow to set properties about a specific participant, only one participant can be updated.
+     *
+     * $aTokenData is an array (a JSON object) with the field names of the survey participant list as keys.
+     * Only the given fields are changed. Example:
+     *
+     * ```
+     * {"email": "me@example.com", "validuntil": "2030-12-31 23:59:59"}
+     * ```
+     *
+     * The fields, formats and validation rules are the same as in add_participants(). For example the dates
+     * validfrom and validuntil are in UTC in the format "YYYY-MM-DD HH:MM:SS", and the dates
+     * sent, remindersent and completed are in UTC in the format "YYYY-MM-DD HH:MM" (without seconds).
+     * The participant ID (tid) can not be changed. Keys that are not a field of the survey participant list
+     * are ignored. If a value is invalid, nothing is saved.
+     *
+     * @see remotecontrol_handle::add_participants() for the fields and their validation rules
+     * @see \Token for all fields of the survey participant list
      *
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID Id of the Survey that participants belong
      * @param struct|int $aTokenQueryProperties of participant properties used to query the participant, or the token id as an integer
      * @param struct $aTokenData An array with the particular fieldnames as keys and their values to set on that particular Participant
-     * @return array Result of the change action
+     * @return array On success: updated participant attributes. On failure: array with 'status' and 'error_code' keys.
+     *              If a value is invalid: array with a 'status' key that holds the validation messages
+     *              of each invalid field.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PARTICIPANT_TABLE,
+     *              ERR_NO_PERMISSION, ERR_NOT_FOUND, ERR_MULTIPLE_MATCHES, ERR_INVALID_TOKEN, ERR_NO_DATA,
+     *              ERR_UPDATE_FAILED.
      */
     public function set_participant_properties($sSessionKey, $iSurveyID, $aTokenQueryProperties, $aTokenData)
     {
@@ -2185,21 +2374,21 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'tokens', 'update')) {
                 if (!tableExists("{{tokens_$iSurveyID}}")) {
-                    return array('status' => 'Error: No survey participant list');
+                    return array('status' => 'Error: No survey participant list', 'error_code' => self::ERR_NO_PARTICIPANT_TABLE);
                 }
 
                 if (is_array($aTokenQueryProperties)) {
                     $oTokens = Token::model($iSurveyID)->findAllByAttributes($aTokenQueryProperties);
                     $tokenCount = count($oTokens);
                     if ($tokenCount == 0) {
-                        return array('status' => 'Error: No results were found based on your attributes.');
+                        return array('status' => 'Error: No results were found based on your attributes.', 'error_code' => self::ERR_NOT_FOUND);
                     } elseif ($tokenCount > 1) {
-                        return array('status' => 'Error: More than 1 result was found based on your attributes.');
+                        return array('status' => 'Error: More than 1 result was found based on your attributes.', 'error_code' => self::ERR_MULTIPLE_MATCHES);
                     }
                     $oToken = $oTokens[0];
                 } else {
@@ -2208,7 +2397,7 @@ class remotecontrol_handle
                     $oToken = Token::model($iSurveyID)->findByPk($iTokenID);
                 }
                 if (!isset($oToken)) {
-                    return array('status' => 'Error: Invalid tokenid');
+                    return array('status' => 'Error: Invalid tokenid', 'error_code' => self::ERR_INVALID_TOKEN);
                 }
                 $oToken->decrypt();
 
@@ -2219,20 +2408,20 @@ class remotecontrol_handle
                 $aTokenData = array_intersect_key($aTokenData, $aBasicDestinationFields);
 
                 if (empty($aTokenData)) {
-                    return array('status' => 'No valid Data');
+                    return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 $oToken->setAttributes($aTokenData, false);
                 if ($oToken->encryptSave(true)) {
                     return $oToken->attributes;
                 } else {
-                    return array('status' => $oToken->getErrors());
+                    return array('status' => $oToken->getErrors(), 'error_code' => self::ERR_UPDATE_FAILED);
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2245,7 +2434,8 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID ID of the Survey containing the groups
      * @param string $sLanguage Optional parameter language for multilingual groups
-     * @return array in case of success the list of groups
+     * @return array On success: list of groups. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function list_groups($sSessionKey, $iSurveyID, $sLanguage = null)
     {
@@ -2253,13 +2443,13 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'read')) {
                 $oGroupList = QuestionGroup::model()->with('questiongroupl10ns')->findAllByAttributes(array('sid' => $iSurveyID));
                 if (count($oGroupList) == 0) {
-                    return array('status' => 'No groups found');
+                    return array('status' => 'No groups found', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 if (is_null($sLanguage)) {
@@ -2276,10 +2466,10 @@ class remotecontrol_handle
                 }
                 return $aData;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2308,15 +2498,17 @@ class remotecontrol_handle
      * @param int $iStart Start id of the token list
      * @param int  $iLimit Number of participants to return
      * @param bool $bUnused If you want unused tokens, set true
-     * @param bool|array $aAttributes The extented attributes that we want
+     * @param bool|array $aAttributes The extended attributes that we want
      * @param array $aConditions Optional conditions to limit the list, either as a
-     *              key => value if key is an integer : value is used as comparaison string : sample ['tid = 2']
+     *              key => value if key is an integer : value is used as comparison string : sample ['tid = 2']
      *              key=>value search value in column key  : sample ['tid' => '2']
      *              key=>array(operator,value[,value[...]]) using an operator : sample ['tid'=>['=','2']]
-     *                  Valid operators are  ['<', '>', '>=', '<=', '=', '<>', 'LIKE', 'IN']
-     *                  Only the IN operator allows for several values.
+     *                  Valid operators are  ['<', '>', '>=', '<=', '=', '<>', 'LIKE', 'IN', 'NOT IN']
+     *                  Only the IN and NOT IN operators allow for several values.
      *              All conditions are connected by AND.
-     * @return array The list of tokens
+     * @return array On success: list of participants. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PARTICIPANT_TABLE,
+     *              ERR_NO_PERMISSION, ERR_INVALID_PARAMETERS, ERR_NO_DATA.
      */
     public function list_participants($sSessionKey, $iSurveyID, $iStart = 0, $iLimit = 10, $bUnused = false, $aAttributes = false, $aConditions = array())
     {
@@ -2326,12 +2518,12 @@ class remotecontrol_handle
             $iLimit = (int) $iLimit;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'tokens', 'read')) {
                 if (!tableExists("{{tokens_$iSurveyID}}")) {
-                    return array('status' => 'Error: No survey participant list');
+                    return array('status' => 'Error: No survey participant list', 'error_code' => self::ERR_NO_PARTICIPANT_TABLE);
                 }
 
                 /** @var CDbCriteria mixed> Criteria used in final query below. */
@@ -2341,7 +2533,7 @@ class remotecontrol_handle
                 $oCriteria->compare('tid', '>=' . $iStart);
                 $addConditionError = $this->addConditionsToCriteria(Token::model($iSurveyID), $oCriteria, $aConditions);
                 if (is_string($addConditionError)) {
-                    return array('status' => $addConditionError);
+                    return array('status' => $addConditionError, 'error_code' => self::ERR_INVALID_PARAMETERS);
                 }
                 if ($bUnused) {
                     $oTokens = Token::model($iSurveyID)->incomplete()->findAll($oCriteria);
@@ -2350,7 +2542,7 @@ class remotecontrol_handle
                 }
 
                 if (count($oTokens) == 0) {
-                    return array('status' => 'No survey participants found.');
+                    return array('status' => 'No survey participants found.', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 $extendedAttributes = array();
@@ -2379,10 +2571,10 @@ class remotecontrol_handle
                 }
                 return $aData;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2396,7 +2588,9 @@ class remotecontrol_handle
      * @param int $iSurveyID ID of the Survey to list questions
      * @param int $iGroupID Optional id of the group to list questions
      * @param string $sLanguage Optional parameter language for multilingual questions
-     * @return array The list of questions
+     * @return array On success: list of questions. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_INVALID_LANGUAGE, ERR_INVALID_GROUP, ERR_NO_DATA.
      */
     public function list_questions($sSessionKey, $iSurveyID, $iGroupID = null, $sLanguage = null)
     {
@@ -2406,7 +2600,7 @@ class remotecontrol_handle
             $oSurvey = Survey::model()->findByPk($iSurveyID);
 
             if (empty($oSurvey)) {
-                return ['status' => 'Error: Invalid survey ID'];
+                return ['status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY];
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'surveycontent', 'read')) {
@@ -2415,28 +2609,24 @@ class remotecontrol_handle
                 }
 
                 if (!array_key_exists($sLanguage, getLanguageDataRestricted()) or !in_array($sLanguage, $oSurvey->allLanguages)) {
-                    return ['status' => 'Error: Invalid language'];
+                    return ['status' => 'Error: Invalid language', 'error_code' => self::ERR_INVALID_LANGUAGE];
                 }
 
                 if ($iGroupID != null) {
                     $iGroupID = (int) $iGroupID;
-                    $oGroup = QuestionGroup::model()->findByPk($iGroupID);
+                    $oGroup = QuestionGroup::model()->findByAttributes(array('gid' => $iGroupID, 'sid' => $iSurveyID));
 
                     if (empty($oGroup)) {
-                        return ['status' => 'Error: group not found'];
+                        return ['status' => 'Error: group not found', 'error_code' => self::ERR_INVALID_GROUP];
                     }
 
-                    if ($oGroup->sid != $oSurvey->sid) {
-                        return ['status' => 'Error: Mismatch in surveyid and groupid'];
-                    } else {
-                        $aQuestionList = $oGroup->allQuestions;
-                    }
+                    $aQuestionList = $oGroup->allQuestions;
                 } else {
                     $aQuestionList = $oSurvey->allQuestions;
                 }
 
                 if (count($aQuestionList) == 0) {
-                    return ['status' => 'No questions found'];
+                    return ['status' => 'No questions found', 'error_code' => self::ERR_NO_DATA];
                 }
 
                 foreach ($aQuestionList as $oQuestion) {
@@ -2453,10 +2643,10 @@ class remotecontrol_handle
                 }
                 return $aData;
             } else {
-                return ['status' => 'No permission'];
+                return ['status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION];
             }
         } else {
-            return ['status' => self::INVALID_SESSION_KEY];
+            return ['status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION];
         }
     }
 
@@ -2480,7 +2670,9 @@ class remotecontrol_handle
      * @param string $sMessage Message to be presented to the user
      * @param string $sURL URL to be redirected to after finishing the quota
      * @param string $sURLDescription Description of the URL
-     * @return array|int The id of the new quota - Or status
+     * @return array|int On success: new quota ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_INVALID_PARAMETERS, ERR_CREATION_FAILED.
      */
     public function add_quota($sSessionKey, $iSurveyID, $sQuotaName, $iLimit, $bActive = true, $sAction = 'terminate', $bAutoloadURL = false, $sMessage = '', $sURL = '', $sURLDescription = '')
     {
@@ -2497,11 +2689,11 @@ class remotecontrol_handle
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'quotas', 'create')) {
                 $oSurvey = Survey::model()->findByPk($iSurveyID);
                 if (!isset($oSurvey)) {
-                    return array('status' => 'Error: Invalid survey ID');
+                    return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
                 }
 
                 if ($iLimit < 0) {
-                    return array('status' => 'Error: Invalid limit');
+                    return array('status' => 'Error: Invalid limit', 'error_code' => self::ERR_INVALID_PARAMETERS);
                 }
 
                 switch ($sAction) {
@@ -2518,11 +2710,11 @@ class remotecontrol_handle
                         $iAction = Quota::SOFT_TERMINATE_VISIBLE_QUOTA_QUESTIONS;
                         break;
                     default:
-                        return array('status' => 'Error: Invalid quota action');
+                        return array('status' => 'Error: Invalid quota action', 'error_code' => self::ERR_INVALID_PARAMETERS);
                 }
 
                 if ($sMessage == '' && ($sURL != '' || $sURLDescription != '')) {
-                    return array('status' => 'Language-specific URL/description is set but no message is given');
+                    return array('status' => 'Language-specific URL/description is set but no message is given', 'error_code' => self::ERR_INVALID_PARAMETERS);
                 }
 
                 $oDB = Yii::app()->db;
@@ -2537,7 +2729,7 @@ class remotecontrol_handle
                 $oQuota->autoload_url = (int) $bAutoloadURL;
 
                 if (!$oQuota->save()) {
-                    return array('status' => 'Creation Failed');
+                    return array('status' => 'Creation Failed', 'error_code' => self::ERR_CREATION_FAILED);
                 }
 
                 if (!$sMessage == '') {
@@ -2551,17 +2743,17 @@ class remotecontrol_handle
 
                     if (!$oQuotaLanguageSetting->save()) {
                         $oTransaction->rollback();
-                        return array('status' => 'Creation Failed');
+                        return array('status' => 'Creation Failed', 'error_code' => self::ERR_CREATION_FAILED);
                     }
                 }
 
                 $oTransaction->commit();
                 return (int) $oQuota->id;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => 'Invalid session key');
+            return array('status' => 'Invalid session key', 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2571,7 +2763,8 @@ class remotecontrol_handle
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID ID of the Survey containing the quotas
-     * @return array The list of quotas
+     * @return array On success: list of quotas. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function list_quotas($sSessionKey, $iSurveyID)
     {
@@ -2579,13 +2772,13 @@ class remotecontrol_handle
             $iSurveyID = (int) $iSurveyID;
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'quotas', 'read')) {
                 $aQuotas = Quota::model()->findAllByAttributes(array('sid' => $iSurveyID));
                 if (count($aQuotas) == 0) {
-                    return array('status' => 'No quotas found');
+                    return array('status' => 'No quotas found', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 $aData = array();
@@ -2601,10 +2794,10 @@ class remotecontrol_handle
                 }
                 return $aData;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => 'Invalid session key');
+            return array('status' => 'Invalid session key', 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2614,7 +2807,8 @@ class remotecontrol_handle
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param int $iQuotaID The ID of the quota to be deleted
-     * @return array|int The ID of the deleted quota or status
+     * @return array|int On success: array with 'status' => 'OK'. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_QUOTA, ERR_NO_PERMISSION.
      */
     public function delete_quota($sSessionKey, $iQuotaID)
     {
@@ -2622,17 +2816,17 @@ class remotecontrol_handle
             $iQuotaID = (int) $iQuotaID;
             $oQuota = Quota::model()->findByPk($iQuotaID);
             if (!isset($oQuota)) {
-                return array('status' => 'Error: Invalid quota ID');
+                return array('status' => 'Error: Invalid quota ID', 'error_code' => self::ERR_INVALID_QUOTA);
             }
 
             if (Permission::model()->hasSurveyPermission($oQuota->sid, 'quotas', 'delete')) {
                 $oQuota->deleteQuota(array('id' => $iQuotaID));
                 return array('status' => 'OK');
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => 'Invalid session key');
+            return array('status' => 'Invalid session key', 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2650,7 +2844,8 @@ class remotecontrol_handle
      * @param integer $iQuotaId Quota ID
      * @param array|null $aQuotaSettings (optional) The properties to get
      * @param string $sLanguage Optional parameter language for multilingual quotas
-     * @return array
+     * @return array On success: the requested quota properties. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_QUOTA, ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function get_quota_properties($sSessionKey, $iQuotaId, $aQuotaSettings = null, $sLanguage = null)
     {
@@ -2659,7 +2854,7 @@ class remotecontrol_handle
             $oQuota = Quota::model()->findByPk($iQuotaId);
 
             if (!isset($oQuota)) {
-                return array('status' => 'Error: Invalid quota ID');
+                return array('status' => 'Error: Invalid quota ID', 'error_code' => self::ERR_INVALID_QUOTA);
             }
 
             if (Permission::model()->hasSurveyPermission($oQuota->sid, 'quotas', 'read')) {
@@ -2685,7 +2880,7 @@ class remotecontrol_handle
                 }
 
                 if (empty($aQuotaSettings)) {
-                    return array('status' => 'No valid Data');
+                    return array('status' => 'No valid Data', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 $aResult = array();
@@ -2701,22 +2896,24 @@ class remotecontrol_handle
                 }
                 return $aResult;
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
     /**
      * Set quota attributes (RPC function)
      *
-     * Retuns an array containing the boolean 'success' and 'message' with either errors or Quota attributes (on success)
+     * Returns an array containing the boolean 'success' and 'message' with either errors or Quota attributes (on success)
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param integer $iQuotaId Quota ID
      * @param array $aQuotaData Quota attributes as array eg ['active'=>1,'limit'=>100]
-     * @return array ['success'=>bool, 'message'=>string]
+     * @return array On success: array with 'success' => true and quota attributes in 'message'.
+     *              On failure: array with 'success' => false and error in 'message'.
+     *              Possible error codes via session check: ERR_INVALID_SESSION.
      */
     public function set_quota_properties($sSessionKey, $iQuotaId, $aQuotaData)
     {
@@ -2776,7 +2973,8 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param string|null $sUsername (optional) username to get list of surveys
      * @param integer|null $gsid  (optional) the surveys group id to get list of surveys
-     * @return array In case of success the list of surveys
+     * @return array On success: list of surveys. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_DATA.
      */
     public function list_surveys($sSessionKey, $sUsername = null, $gsid = null)
     {
@@ -2786,7 +2984,8 @@ class remotecontrol_handle
             if ($sUsername != null) {
                 $aUserData = User::model()->findByAttributes(array('users_name' => (string) $sUsername));
                 if (!isset($aUserData)) {
-                    return array('status' => 'Invalid user');
+                    // Same answer as for an existing user without surveys, to not reveal which usernames exist
+                    return array('status' => 'No surveys found', 'error_code' => self::ERR_NO_DATA);
                 } else {
                     $sUid = $aUserData->attributes['uid'];
                 }
@@ -2803,7 +3002,7 @@ class remotecontrol_handle
                 $aUserSurveys = $oSurvey->with(array('languagesettings' => array('condition' => 'surveyls_language=language'), 'owner'))->findAll();
             }
             if (count($aUserSurveys) == 0) {
-                return array('status' => 'No surveys found');
+                return array('status' => 'No surveys found', 'error_code' => self::ERR_NO_DATA);
             }
 
             foreach ($aUserSurveys as $oSurvey) {
@@ -2824,7 +3023,7 @@ class remotecontrol_handle
             }
             return $aData;
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2839,7 +3038,8 @@ class remotecontrol_handle
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param string|null $sUsername (optional) username to get list of survey groups
-     * @return array In case of success the list of survey groups
+     * @return array On success: list of survey groups. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_USER, ERR_NO_DATA.
      */
     public function list_survey_groups($sSessionKey, $sUsername = null)
     {
@@ -2850,7 +3050,7 @@ class remotecontrol_handle
             } elseif ($sUsername != null) {
                 $aUserData = User::model()->findByAttributes(array('users_name' => (string) $sUsername));
                 if (!isset($aUserData)) {
-                    return array('status' => 'Invalid user');
+                    return array('status' => 'Invalid user', 'error_code' => self::ERR_INVALID_USER);
                 } else {
                     $sOwner = $aUserData->attributes['uid'];
                 }
@@ -2862,7 +3062,7 @@ class remotecontrol_handle
                 $aUserSurveyGroups = $oSurveyGroup->findAllByAttributes(array('owner_id' => $sOwner));
             }
             if (count($aUserSurveyGroups) == 0) {
-                return array('status' => 'No survey groups found');
+                return array('status' => 'No survey groups found', 'error_code' => self::ERR_NO_DATA);
             }
 
             foreach ($aUserSurveyGroups as $oSurveyGroup) {
@@ -2870,7 +3070,7 @@ class remotecontrol_handle
             }
             return $aData;
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2884,7 +3084,8 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param int $uid Optional; ID of the user
      * @param string $username Optional; name of the user
-     * @return array The list of users in case of success
+     * @return array On success: list of users. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_PERMISSION, ERR_INVALID_USER, ERR_NO_DATA.
      */
     public function list_users($sSessionKey = null, $uid = null, $username = null)
     {
@@ -2895,13 +3096,13 @@ class remotecontrol_handle
                     $uid = (int) $uid;
                     $user = User::model()->findByPk($uid);
                     if (!$user) {
-                        return array('status' => 'Invalid user ID');
+                        return array('status' => 'Invalid user ID', 'error_code' => self::ERR_INVALID_USER);
                     }
                     $users = array($user);
                 } elseif ($username) {
                     $user = User::model()->findByUsername($username);
                     if (!$user) {
-                        return array('status' => 'Invalid username');
+                        return array('status' => 'Invalid username', 'error_code' => self::ERR_INVALID_USER);
                     }
                     $users = array($user);
                 } else {
@@ -2909,7 +3110,7 @@ class remotecontrol_handle
                 }
 
                 if (count($users) == 0) {
-                    return array('status' => 'No users found');
+                    return array('status' => 'No users found', 'error_code' => self::ERR_NO_DATA);
                 }
 
                 $basePermissions = Permission::model()->getGlobalBasePermissions();
@@ -2950,14 +3151,15 @@ class remotecontrol_handle
                         }
                     }
                     unset($attributes['password']);
+                    unset($attributes['one_time_pw']);
                     $data[] = $attributes;
                 }
                 return $data;
             } else {
-                return array('status' => 'Permission denied.');
+                return array('status' => 'Permission denied.', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -2970,24 +3172,25 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param integer $iSurveyID ID of the Survey where a survey participant list will be created for
      * @param array $aAttributeFields  An array of integer describing any additional attribute fields
-     * @return array Status=>OK when successful, otherwise the error description
+     * @return array On success: array with 'status' => 'OK'. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION, ERR_CREATION_FAILED.
      */
     public function activate_tokens($sSessionKey, $iSurveyID, $aAttributeFields = array())
     {
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (is_null($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
         if (
             /* Same test Tokens->newParticipantTable */
             !Permission::model()->hasSurveyPermission($iSurveyID, 'surveysettings', 'update') &&
             !Permission::model()->hasSurveyPermission($iSurveyID, 'tokens', 'create')
         ) {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
         if (is_array($aAttributeFields) && count($aAttributeFields) > 0) {
             foreach ($aAttributeFields as &$sField) {
@@ -3000,7 +3203,7 @@ class remotecontrol_handle
         if (Token::createTable($iSurveyID, $aAttributeFields)) {
             return array('status' => 'OK');
         } else {
-            return array('status' => 'Survey participant list could not be created');
+            return array('status' => 'Survey participant list could not be created', 'error_code' => self::ERR_CREATION_FAILED);
         }
     }
 
@@ -3015,39 +3218,42 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID ID of the Survey that participants belong
      * @param array $overrideAllConditions replace the default conditions, either as a
-     *              key => value if key is an integer : value is used as comparaison string : sample ['tid = 2']
+     *              key => value if key is an integer : value is used as comparison string : sample ['tid = 2']
      *              key=>value search value in column key  : sample ['tid' => '2']
      *              key=>array(operator,value[,value[...]]) using an operator : sample ['tid'=>['=','2']]
-     *                  Valid operators are  ['<', '>', '>=', '<=', '=', '<>', 'LIKE', 'IN']
-     *                  Only the IN operator allows for several values.
+     *                  Valid operators are  ['<', '>', '>=', '<=', '=', '<>', 'LIKE', 'IN', 'NOT IN']
+     *                  Only the IN and NOT IN operators allow for several values.
      *              All conditions are connected by AND.
-     * @return array Result of the action
+     * @return array On success: results of each email send action. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PARTICIPANT_TABLE,
+     *              ERR_INVALID_PARAMETERS, ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function mail_registered_participants($sSessionKey, $iSurveyID, $overrideAllConditions = array())
     {
         Yii::app()->loadHelper('admin.token');
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (!isset($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
 
         if (Permission::model()->hasSurveyPermission($iSurveyID, 'tokens', 'update')) {
             if (!tableExists("{{tokens_$iSurveyID}}")) {
-                return array('status' => 'Error: No survey participant list');
+                return array('status' => 'Error: No survey participant list', 'error_code' => self::ERR_NO_PARTICIPANT_TABLE);
             }
 
             $command = new LSDbCriteria();
             if (count($overrideAllConditions)) {
                 $addConditionError = $this->addConditionsToCriteria(Token::model($iSurveyID), $command, $overrideAllConditions);
                 if (is_string($addConditionError)) {
-                    return array('status' => $addConditionError);
+                    return array('status' => $addConditionError, 'error_code' => self::ERR_INVALID_PARAMETERS);
                 }
             } else {
-                $sNow = date('Y-m-d H:i:s', strtotime((string) Yii::app()->getConfig('timeadjust'), strtotime(date('Y-m-d H:i:s'))));
+                // Get current time in UTC (all DB times are stored in UTC)
+                $sNow = gmdate('Y-m-d H:i:s');
                 $command->addCondition('usesleft > 0');
                 $command->addCondition("sent = 'N'");
                 $command->addCondition("remindersent = 'N'");
@@ -3067,7 +3273,7 @@ class remotecontrol_handle
             $aResultTokens = Token::model($iSurveyID)->findAll($command);
 
             if (empty($aResultTokens)) {
-                return array('status' => 'Error: No candidate tokens');
+                return array('status' => 'Error: No candidate tokens', 'error_code' => self::ERR_NO_DATA);
             }
 
             foreach ($aResultTokens as $key => $oToken) {
@@ -3091,7 +3297,7 @@ class remotecontrol_handle
             }
 
             if (empty($aResultTokens)) {
-                return array('status' => 'Error: No candidate tokens');
+                return array('status' => 'Error: No candidate tokens', 'error_code' => self::ERR_NO_DATA);
             }
 
             $aResult = emailTokens($iSurveyID, $aResultTokens, 'register');
@@ -3100,7 +3306,7 @@ class remotecontrol_handle
 
             return $aResult;
         } else {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
     }
 
@@ -3109,6 +3315,7 @@ class remotecontrol_handle
      *
      * Returns array of results of sending.
      * The sending stops on the first error (ie. when a token is invalid).
+     * Participants whose validity period does not include the current time are skipped.
      *
      * @access public
      * @param string $sSessionKey Auth credentials
@@ -3116,35 +3323,37 @@ class remotecontrol_handle
      * @param array $aTokenIds Ids of the participant to invite
      * @param bool $bEmail Send only pending invites (TRUE) or resend invites only (FALSE)
      * @param bool $continueOnError Don't stop on first invalid participant
-     * @return array Result of the action
+     * @return array On success: results of each email send action. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PARTICIPANT_TABLE,
+     *              ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function invite_participants($sSessionKey, $iSurveyID, $aTokenIds = null, $bEmail = true, $continueOnError = false)
     {
         Yii::app()->loadHelper('admin.token');
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (!isset($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
 
         if (Permission::model()->hasSurveyPermission($iSurveyID, 'tokens', 'update')) {
             if (!tableExists("{{tokens_$iSurveyID}}")) {
-                return array('status' => 'Error: No survey participant list');
+                return array('status' => 'Error: No survey participant list', 'error_code' => self::ERR_NO_PARTICIPANT_TABLE);
             }
 
             $iMaxEmails = (int) Yii::app()->getConfig('maxemails');
             $SQLemailstatuscondition = "emailstatus = 'OK'";
 
             $oTokens = TokenDynamic::model($iSurveyID);
-            $aResultTokens = $oTokens->findUninvited($aTokenIds, $iMaxEmails, $bEmail, $SQLemailstatuscondition);
-            $aAllTokens = $oTokens->findUninvitedIDs(false, 0, true, $SQLemailstatuscondition);
+            $aResultTokens = $oTokens->findUninvited($aTokenIds, $iMaxEmails, $bEmail, $SQLemailstatuscondition, '', '', true);
+            $aAllTokens = $oTokens->findParticipantIDs(false, 0, true, $SQLemailstatuscondition, '', '', true);
             $iAllTokensCount = count($aAllTokens);
             unset($aAllTokens);
             if (empty($aResultTokens)) {
-                return array('status' => 'Error: No candidate tokens');
+                return array('status' => 'Error: No candidate tokens', 'error_code' => self::ERR_NO_DATA);
             }
 
             foreach ($aResultTokens as $key => $oToken) {
@@ -3164,7 +3373,7 @@ class remotecontrol_handle
             }
 
             if (empty($aResultTokens)) {
-                return array('status' => 'Error: No candidate tokens');
+                return array('status' => 'Error: No candidate tokens', 'error_code' => self::ERR_NO_DATA);
             }
             $aResult = emailTokens($iSurveyID, $aResultTokens, 'invite', $continueOnError);
             $iLeft = $iAllTokensCount - count($aResultTokens);
@@ -3172,14 +3381,15 @@ class remotecontrol_handle
 
             return $aResult;
         } else {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
     }
 
     /**
      * Send a reminder to participants in a survey (RPC function)
      *
-     * Returns array of results of sending
+     * Returns array of results of sending.
+     * Participants whose validity period does not include the current time are skipped.
      *
      * @access public
      * @param string $sSessionKey Auth credentials
@@ -3188,25 +3398,26 @@ class remotecontrol_handle
      * @param int $iMaxReminders (optional) parameter Maximum reminders count
      * @param array $aTokenIds Ids of the participant to remind (optional filter)
      * @param bool $continueOnError Don't stop on first invalid participant
-     * @return array in case of success array of result of each email send action and count of invitations left to send in status key
+     * @return array On success: results of each email send action with remaining count in 'status' key.
+     *              On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PARTICIPANT_TABLE,
+     *              ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function remind_participants($sSessionKey, $iSurveyID, $iMinDaysBetween = null, $iMaxReminders = null, $aTokenIds = false, $continueOnError = false)
     {
         Yii::app()->loadHelper('admin.token');
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (!isset($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
 
         if (Permission::model()->hasSurveyPermission($iSurveyID, 'tokens', 'update')) {
-            $timeadjust = Yii::app()->getConfig('timeadjust');
-
             if (!tableExists("{{tokens_$iSurveyID}}")) {
-                return array('status' => 'Error: No survey participant list');
+                return array('status' => 'Error: No survey participant list', 'error_code' => self::ERR_NO_PARTICIPANT_TABLE);
             }
 
             $SQLemailstatuscondition = "emailstatus = 'OK'";
@@ -3216,7 +3427,7 @@ class remotecontrol_handle
 
             if (!is_null($iMinDaysBetween)) {
                 $iMinDaysBetween = (int) $iMinDaysBetween;
-                $compareddate = dateShift(date('Y-m-d H:i:s', time() - 86400 * $iMinDaysBetween), 'Y-m-d H:i', $timeadjust);
+                $compareddate = gmdate("Y-m-d H:i", time() - 86400 * $iMinDaysBetween);
                 $SQLreminderdelaycondition = " ((remindersent = 'N' AND sent < '" . $compareddate . "')  OR  (remindersent < '" . $compareddate . "'))";
             }
 
@@ -3226,14 +3437,14 @@ class remotecontrol_handle
             }
 
             $oTokens = TokenDynamic::model($iSurveyID);
-            $aAllTokens = $oTokens->findUninvitedIDs(false, 0, false, $SQLemailstatuscondition, $SQLremindercountcondition, $SQLreminderdelaycondition);
+            $aAllTokens = $oTokens->findParticipantIDs(false, 0, false, $SQLemailstatuscondition, $SQLremindercountcondition, $SQLreminderdelaycondition, true);
             $iAllTokensCount = count($aAllTokens);
             unset($aAllTokens);  // save some memory before the next query
 
-            $aResultTokens = $oTokens->findUninvited($aTokenIds, $iMaxEmails, false, $SQLemailstatuscondition, $SQLremindercountcondition, $SQLreminderdelaycondition);
+            $aResultTokens = $oTokens->findUninvited($aTokenIds, $iMaxEmails, false, $SQLemailstatuscondition, $SQLremindercountcondition, $SQLreminderdelaycondition, true);
 
             if (empty($aResultTokens)) {
-                return array('status' => 'Error: No candidate tokens');
+                return array('status' => 'Error: No candidate tokens', 'error_code' => self::ERR_NO_DATA);
             }
 
             $aResult = emailTokens($iSurveyID, $aResultTokens, 'remind', $continueOnError);
@@ -3242,7 +3453,7 @@ class remotecontrol_handle
             $aResult['status'] = $iLeft . ' left to send';
             return $aResult;
         } else {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
     }
 
@@ -3256,26 +3467,30 @@ class remotecontrol_handle
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID ID of the Survey to insert responses
-     * @param array $aResponseData The actual response
-     * @return int|array The response ID or an array with status message (can include result_id)
+     * @param array $aResponseData The actual response: Keys are the response table column names
+     *              as returned by get_fieldmap (e.g. 'Q12' or 'Q12_S13'), not question codes or IDs.
+     *              Unknown keys are ignored, but if none of the keys is a question column the response is not added.
+     * @return int|array On success: the inserted response ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_RESPONSE_TABLE,
+     *              ERR_NO_PERMISSION, ERR_INVALID_COLUMNS, ERR_FILE_ERROR, ERR_CREATION_FAILED.
      * @todo Need to clean up return array, especially the case when response was added but file not uploaded.
      * @todo See discussion: https://bugs.limesurvey.org/view.php?id=13794
      */
     public function add_response($sSessionKey, $iSurveyID, $aResponseData)
     {
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
 
         if (is_null($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
 
         if (Permission::model()->hasSurveyPermission($iSurveyID, 'responses', 'create')) {
             if (!Yii::app()->db->schema->getTable($oSurvey->responsesTableName)) {
-                return array('status' => 'No survey response table');
+                return array('status' => 'No survey response table', 'error_code' => self::ERR_NO_RESPONSE_TABLE);
             }
 
             // set required values if not set
@@ -3284,7 +3499,7 @@ class remotecontrol_handle
             if (array_key_exists('submitdate', $aResponseData) && empty($aResponseData['submitdate'])) {
                 unset($aResponseData['submitdate']);
             } elseif (!isset($aResponseData['submitdate'])) {
-                $aResponseData['submitdate'] = date('Y-m-d H:i:s');
+                $aResponseData['submitdate'] = gmdate('Y-m-d H:i:s');
             }
             if (!isset($aResponseData['startlanguage'])) {
                 $aResponseData['startlanguage'] = $oSurvey->language;
@@ -3294,29 +3509,40 @@ class remotecontrol_handle
                 if (array_key_exists('datestamp', $aResponseData) && empty($aResponseData['datestamp'])) {
                     unset($aResponseData['datestamp']);
                 } elseif (!isset($aResponseData['datestamp'])) {
-                    $aResponseData['datestamp'] = date('Y-m-d H:i:s');
+                    $aResponseData['datestamp'] = gmdate('Y-m-d H:i:s');
                 }
                 if (array_key_exists('startdate', $aResponseData) && empty($aResponseData['startdate'])) {
                     unset($aResponseData['startdate']);
                 } elseif (!isset($aResponseData['startdate'])) {
-                    $aResponseData['startdate'] = date('Y-m-d H:i:s');
+                    $aResponseData['startdate'] = gmdate('Y-m-d H:i:s');
                 }
             }
 
             SurveyDynamic::sid($iSurveyID);
             $survey_dynamic = new SurveyDynamic();
             $aBasicDestinationFields = $survey_dynamic->tableSchema->columnNames;
+            $aInvalidFields = array_diff_key($aResponseData, array_flip($aBasicDestinationFields));
+            if (!empty($aInvalidFields)) {
+                // Unknown keys are dropped, but without any question column the response would be empty: Most likely question codes or IDs were used instead of column names
+                $aQuestionFields = array_filter(createFieldMap($oSurvey, 'short', false, false, $oSurvey->language), function ($aField) {
+                    return !empty($aField['qid']);
+                });
+                if (empty(array_intersect_key($aResponseData, $aQuestionFields))) {
+                    return array('status' => 'Invalid Column names supplied: ' . implode(', ', array_keys($aInvalidFields)), 'error_code' => self::ERR_INVALID_COLUMNS);
+                }
+            }
             $aResponseData = array_intersect_key($aResponseData, array_flip($aBasicDestinationFields));
             $survey_dynamic->setAttributes($aResponseData, false);
-            $survey_dynamic->encryptSave();
 
-            if ($survey_dynamic->id) {
+            if ($survey_dynamic->encryptSave()) {
                 $result_id = $survey_dynamic->id;
                 $oResponse = Response::model($iSurveyID)->findByAttributes(array('id' => $result_id))->decrypt();
                 foreach ($oResponse->getFiles() as $aFile) {
+                    // The file name comes from the response data: Never allow a path
+                    $sFileName = basename((string) $aFile['filename']);
                     $sUploadPath = Yii::app()->getConfig('uploaddir') . '/surveys/' . $iSurveyID . '/files/';
-                    $sFileRealName = Yii::app()->getConfig('uploaddir') . '/surveys/' . $iSurveyID . '/files/' . $aFile['filename'];
-                    $sFileTempName = Yii::app()->getConfig('tempdir') . '/upload/' . $aFile['filename'];
+                    $sFileRealName = Yii::app()->getConfig('uploaddir') . '/surveys/' . $iSurveyID . '/files/' . $sFileName;
+                    $sFileTempName = Yii::app()->getConfig('tempdir') . '/upload/' . $sFileName;
 
                     if (!file_exists($sFileRealName)) {
                         if (!is_dir($sUploadPath)) {
@@ -3326,18 +3552,18 @@ class remotecontrol_handle
                         if (!rename($sFileTempName, $sFileRealName)) {
                             return array(
                                 'status' => 'Unable to move files ' . $sFileTempName . ' ' . $sFileRealName,
-                                'result_id' => $result_id
+                                'result_id' => $result_id,
+                                'error_code' => self::ERR_FILE_ERROR
                             );
                         }
                     }
                 }
-
                 return $result_id;
             } else {
-                return array('status' => 'Unable to add response');
+                return array('status' => 'Unable to add response', 'error_code' => self::ERR_CREATION_FAILED);
             }
         } else {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
     }
 
@@ -3346,42 +3572,49 @@ class remotecontrol_handle
      *
      * Routine supports only single response updates.
      * Response to update will be identified either by the response id, or the token if response id is missing.
+     * If the response is identified by its id, the 'token' field (when supplied) is updated like any other
+     * response field. If the response is identified by its token (no id supplied), 'token' is only used to
+     * find the response and is not changed.
      * Routine is only applicable for active surveys with alloweditaftercompletion = Y.
      *
      * @access public
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID Id of the Survey to update response
-     * @param array $aResponseData The actual response
-     * @return array|boolean TRUE(bool) on success. Array with error status on failure.
+     * @param array $aResponseData The actual response: Keys are the response table column names
+     *              as returned by get_fieldmap (e.g. 'Q12' or 'Q12_S13'), not question codes or IDs
+     * @return array|bool TRUE on success. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_SURVEY_NOT_ACTIVE,
+     *              ERR_EDIT_NOT_ALLOWED, ERR_NO_RESPONSE_TABLE, ERR_NO_PERMISSION, ERR_MISSING_IDENTIFIER,
+     *              ERR_NOT_FOUND, ERR_MULTIPLE_MATCHES, ERR_INVALID_COLUMNS, ERR_UPDATE_FAILED.
      */
     public function update_response($sSessionKey, $iSurveyID, $aResponseData)
     {
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (is_null($oSurvey)) {
-            return array('status' => 'Invalid survey ID');
+            return array('status' => 'Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
         if (!$oSurvey->isActive) {
-            return array('status' => 'Survey is not active');
+            return array('status' => 'Survey is not active', 'error_code' => self::ERR_SURVEY_NOT_ACTIVE);
         }
 
         if (!$oSurvey->isAllowEditAfterCompletion) {
-            return array('status' => 'Survey does not allow edit after completion');
+            return array('status' => 'Survey does not allow edit after completion', 'error_code' => self::ERR_EDIT_NOT_ALLOWED);
         }
 
         if (Permission::model()->hasSurveyPermission($iSurveyID, 'responses', 'update')) {
             if (!Yii::app()->db->schema->getTable($oSurvey->responsesTableName)) {
-                return array('status' => 'No survey response table');
+                return array('status' => 'No survey response table', 'error_code' => self::ERR_NO_RESPONSE_TABLE);
             }
 
             if (
                 !isset($aResponseData['id']) &&
                 !isset($aResponseData['token'])
             ) {
-                return array('status' => 'Missing response identifier (id|token)');
+                return array('status' => 'Missing response identifier (id|token)', 'error_code' => self::ERR_MISSING_IDENTIFIER);
             }
 
             SurveyDynamic::sid($iSurveyID);
@@ -3391,22 +3624,25 @@ class remotecontrol_handle
                 $aResponses = $oSurveyDynamic->findAllByPk((int) $aResponseData['id']);
             } else {
                 $aResponses = $oSurveyDynamic->findAllByAttributes(array('token' => $aResponseData['token']));
+                // Token was only used to identify the response, not to update it.
+                unset($aResponseData['token']);
             }
 
             if (empty($aResponses)) {
-                return array('status' => 'No matching Response');
+                return array('status' => 'No matching Response', 'error_code' => self::ERR_NOT_FOUND);
             }
             if (count($aResponses) > 1) {
-                return array('status' => 'More then one matching response, updateing multiple responses at once is not supported');
+                return array(
+                    'status' => 'More than one matching response, updating multiple responses at once is not supported',
+                    'error_code' => self::ERR_MULTIPLE_MATCHES
+                );
             }
 
             $aBasicDestinationFields = $oSurveyDynamic->tableSchema->columnNames;
             $aInvalidFields = array_diff_key($aResponseData, array_flip($aBasicDestinationFields));
             if (count($aInvalidFields) > 0) {
-                return array('status' => 'Invalid Column names supplied: ' . implode(', ', array_keys($aInvalidFields)));
+                return array('status' => 'Invalid Column names supplied: ' . implode(', ', array_keys($aInvalidFields)), 'error_code' => self::ERR_INVALID_COLUMNS);
             }
-
-            unset($aResponseData['token']);
 
             foreach ($aResponseData as $sAtributeName => $value) {
                 $aResponses[0]->setAttribute($sAtributeName, $value);
@@ -3417,10 +3653,10 @@ class remotecontrol_handle
             if ($bResult) {
                 return $bResult;
             } else {
-                return array('status' => 'Unable to edit response');
+                return array('status' => 'Unable to edit response', 'error_code' => self::ERR_UPDATE_FAILED);
             }
         } else {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
     }
 
@@ -3434,7 +3670,9 @@ class remotecontrol_handle
      * @param string $sSessionKey Auth credentials
      * @param int $iSurveyID Id of the survey that participants belong
      * @param int $iResponseID Id of the response to delete
-     * @return array Result of the change action
+     * @return array On success: array with deleted response ID. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_NOT_FOUND, ERR_DELETION_FAILED.
      */
     public function delete_response($sSessionKey, $iSurveyID, $iResponseID)
     {
@@ -3442,7 +3680,7 @@ class remotecontrol_handle
         if ($this->_checkSessionKey($sSessionKey)) {
             $oSurvey = Survey::model()->findByPk($iSurveyID);
             if (!isset($oSurvey)) {
-                return array('status' => 'Error: Invalid survey ID');
+                return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
             }
 
             if (Permission::model()->hasSurveyPermission($iSurveyID, 'responses', 'delete')) {
@@ -3453,15 +3691,15 @@ class remotecontrol_handle
                     if ($Response->delete()) {
                         return array($iResponseID => 'deleted');
                     }
-                    return array('status' => 'Response not deleted for unknow reason');
+                    return array('status' => 'Response not deleted for unknown reason', 'error_code' => self::ERR_DELETION_FAILED);
                 } else {
-                    return array('status' => 'Response Id not found');
+                    return array('status' => 'Response Id not found', 'error_code' => self::ERR_NOT_FOUND);
                 }
             } else {
-                return array('status' => 'No permission');
+                return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
             }
         } else {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
     }
 
@@ -3476,39 +3714,41 @@ class remotecontrol_handle
      * @param string $sFieldName the Field to upload file
      * @param string $sFileName the uploaded file name
      * @param string $sFileContent the uploaded file content encoded as BASE64
-     * @return array The file metadata with final upload path or error description
+     * @return array On success: file metadata with final upload path. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_RESPONSE_TABLE,
+     *              ERR_NO_PERMISSION, ERR_NO_DATA, ERR_INVALID_EXTENSION, ERR_FILE_ERROR.
      */
     public function upload_file($sSessionKey, $iSurveyID, $sFieldName, $sFileName, $sFileContent)
     {
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
 
         if (is_null($oSurvey)) {
-            return array('status' => 'Error: Invalid survey ID');
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
 
         if (Permission::model()->hasSurveyPermission($iSurveyID, 'responses', 'create')) {
-            if (!Yii::app()->db->schema->getTable('{{survey_' . $iSurveyID . '}}')) {
-                return array('status' => 'No survey response table');
+            if (!Yii::app()->db->schema->getTable('{{responses_' . $iSurveyID . '}}')) {
+                return array('status' => 'No survey response table', 'error_code' => self::ERR_NO_RESPONSE_TABLE);
             }
         } else {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
 
         $sUploadDir = Yii::app()->getConfig('uploaddir') . '/surveys/' . $iSurveyID . '/files/';
 
         if (!file_exists($sUploadDir)) {
             if (!mkdir($sUploadDir)) {
-                return array('status' => 'Can not make upload directory');
+                return array('status' => 'Can not make upload directory', 'error_code' => self::ERR_FILE_ERROR);
             }
         }
 
         $aFieldMap = createFieldMap($oSurvey, 'short', false, false, Yii::app()->getConfig('defaultlang'));
         if (!isset($aFieldMap[$sFieldName])) {
-            return array('status' => 'Can not obtain field map');
+            return array('status' => 'Can not obtain field map', 'error_code' => self::ERR_NO_DATA);
         }
 
         $aAttributes = QuestionAttribute::model()->getQuestionAttributes($aFieldMap[$sFieldName]['qid']);
@@ -3525,26 +3765,26 @@ class remotecontrol_handle
 
         // check to see that this file type is allowed
         if (!in_array($ext, $valid_extensions_array)) {
-            return array('status' => 'The extension ' . $ext . ' is not valid. Valid extensions are: ' . $allowed_filetypes);
+            return array('status' => 'The extension ' . $ext . ' is not valid. Valid extensions are: ' . $allowed_filetypes, 'error_code' => self::ERR_INVALID_EXTENSION);
         }
 
         // This also accounts for BASE64 overhead
         $size = (0.001 * 3 * strlen($sFileContent)) / 4;
 
-        $randfilename = 'fu_' . randomChars(15) . '_' . $pathinfo['extension'];
+        $randfilename = 'fu_' . randomChars(15);
         $randfileloc = $sUploadDir . $randfilename;
 
         if ($size > $maxfilesize) {
-            return array('status' => sprintf('Sorry, this file is too large. Only files up to %s KB are allowed.', $maxfilesize));
+            return array('status' => sprintf('Sorry, this file is too large. Only files up to %s KB are allowed.', $maxfilesize), 'error_code' => self::ERR_FILE_ERROR);
         }
 
         if ($iFileUploadTotalSpaceMB > 0 && ((calculateTotalFileUploadUsage() + ($size / 1024 / 1024)) > $iFileUploadTotalSpaceMB)) {
-            return array('status' => 'Not enough free space available');
+            return array('status' => 'Not enough free space available', 'error_code' => self::ERR_FILE_ERROR);
         }
 
         $uploaded = file_put_contents($randfileloc, base64_decode($sFileContent));
         if ($uploaded === false) {
-            return array('status' => 'Unable to write file');
+            return array('status' => 'Unable to write file', 'error_code' => self::ERR_FILE_ERROR);
         }
 
         return array(
@@ -3560,44 +3800,64 @@ class remotecontrol_handle
     /**
      * List available response export formats.
      *
+     * Each entry contains the 'type' to use as document type in export_responses
+     * and export_responses_by_token, a plain-text 'label' and 'tooltip' (tooltip can be null)
+     * and 'isDefault', which flags the default export format.
+     * Labels and tooltips are always in English.
+     *
      * @access public
      * @param string $sSessionKey Auth credentials
-     * @return array On success: list of export format metadata. On failure: array with status information
+     * @return array On success: list of export formats. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_DATA.
      */
     public function list_response_exports($sSessionKey)
     {
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
 
         Yii::app()->loadHelper('admin.exportresults');
         $oExport = new ExportSurveyResultsService();
-        $aExports = array_filter($oExport->getExports());
-
-        if (empty($aExports)) {
-            return array();
+        $sOriginalLanguage = Yii::app()->getLanguage();
+        try {
+            Yii::app()->setLanguage('en');
+            $aExportOptions = $oExport->getExportOptions();
+        } finally {
+            Yii::app()->setLanguage($sOriginalLanguage);
         }
 
-        ksort($aExports, SORT_STRING);
-        $oPluginManager = App()->getPluginManager();
-        $aExportOptions = array();
+        if (empty($aExportOptions)) {
+            return array('status' => 'No export formats found', 'error_code' => self::ERR_NO_DATA);
+        }
 
-        foreach ($aExports as $sType => $sPluginClass) {
-            $event = new PluginEvent('listExportOptions');
-            $event->set('type', $sType);
-            $oPluginManager->dispatchEvent($event, $sPluginClass);
-
-            $aExportOptions[] = array(
+        ksort($aExportOptions, SORT_STRING);
+        $aExportFormats = array();
+        foreach ($aExportOptions as $sType => $aExportOption) {
+            $aExportFormats[] = array(
                 'type' => (string) $sType,
-                'pluginClass' => (string) $sPluginClass,
-                'label' => $event->get('label', null),
-                'tooltip' => $event->get('tooltip', null),
-                'onclick' => $event->get('onclick', null),
-                'isDefault' => (bool) $event->get('default', false),
+                'label' => $this->htmlToPlainText($aExportOption['label']),
+                'tooltip' => $this->htmlToPlainText($aExportOption['tooltip']),
+                'isDefault' => $aExportOption['default'],
             );
         }
 
-        return $aExportOptions;
+        return $aExportFormats;
+    }
+
+    /**
+     * Convert an HTML fragment meant for the admin GUI to plain text,
+     * keeping words on both sides of a tag apart
+     *
+     * @param string|null $sHtml The HTML fragment
+     * @return string|null The plain text, or null if no or an empty fragment was given
+     */
+    protected function htmlToPlainText($sHtml)
+    {
+        if ($sHtml === null || $sHtml === '') {
+            return null;
+        }
+        $sText = flattenText(str_replace('<', ' <', (string) $sHtml), false, true);
+        return trim(preg_replace('~\s+~u', ' ', $sText));
     }
 
     /**
@@ -3615,7 +3875,9 @@ class remotecontrol_handle
      * @param integer $iToResponseID (optional) To response id
      * @param array $aFields (optional) Name the fields to export
      * @param array $aAdditionalOptions (optional) Addition options for export, @see \FormattingOptions, example : 'convertY', 'convertN', 'nValue', 'yValue', 'headerSpacesToUnderscores', 'useEMCode'
-     * @return array|string On success: Requested file as base 64-encoded string. On failure array with error information
+     * @return array|string On success: requested file as base64-encoded string. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION,
+     *              ERR_NO_RESPONSE_TABLE, ERR_NO_DATA, ERR_INVALID_LANGUAGE.
      */
     public function export_responses($sSessionKey, $iSurveyID, $sDocumentType, $sLanguageCode = null, $sCompletionStatus = 'all', $sHeadingType = 'code', $sResponseType = 'short', $iFromResponseID = null, $iToResponseID = null, $aFields = null, $aAdditionalOptions = null)
     {
@@ -3623,20 +3885,23 @@ class remotecontrol_handle
         $survey = Survey::model()->findByPk($iSurveyID);
 
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
+        }
+        if (is_null($survey)) {
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
         if (!Permission::model()->hasSurveyPermission($iSurveyID, 'responses', 'export')) {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
         Yii::app()->loadHelper('admin.exportresults');
         if (!tableExists($survey->responsesTableName)) {
-            return array('status' => 'No Data, survey table does not exist.');
+            return array('status' => 'No Data, survey table does not exist.', 'error_code' => self::ERR_NO_RESPONSE_TABLE);
         }
-        if (!($maxId = SurveyDynamic::model($iSurveyID)->getMaxId(null, true))) {
-            return array('status' => 'No Data, could not get max id.');
+        if (!($maxId = SurveyDynamic::model($iSurveyID)->getMaxId())) {
+            return array('status' => 'No Data, could not get max id.', 'error_code' => self::ERR_NO_DATA);
         }
         if (!empty($sLanguageCode) && !in_array($sLanguageCode, $survey->getAllLanguages())) {
-            return array('status' => 'Language code not found for this survey.');
+            return array('status' => 'Language code not found for this survey.', 'error_code' => self::ERR_INVALID_LANGUAGE);
         }
 
         if (empty($sLanguageCode)) {
@@ -3704,30 +3969,35 @@ class remotecontrol_handle
      * @param string $sHeadingType 'code','full' or 'abbreviated' Optional defaults to 'code'
      * @param string $sResponseType 'short' or 'long' Optional defaults to 'short'
      * @param array $aFields Optional Selected fields
-     * @return array|string On success: Requested file as base 64-encoded string. On failure array with error information
+     * @return array|string On success: requested file as base64-encoded string. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_RESPONSE_TABLE, ERR_NO_DATA,
+     *              ERR_INVALID_LANGUAGE, ERR_INVALID_PARAMETERS, ERR_NOT_FOUND, ERR_NO_PERMISSION.
      */
     public function export_responses_by_token($sSessionKey, $iSurveyID, $sDocumentType, $aTokens, $sLanguageCode = null, $sCompletionStatus = 'all', $sHeadingType = 'code', $sResponseType = 'short', $aFields = null)
     {
         $iSurveyID = (int) $iSurveyID;
         $survey = Survey::model()->findByPk($iSurveyID);
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
+        }
+        if (is_null($survey)) {
+            return array('status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY);
         }
         Yii::app()->loadHelper('admin.exportresults');
         if (!tableExists($survey->responsesTableName)) {
-            return array('status' => 'No Data, survey table does not exist.');
+            return array('status' => 'No Data, survey table does not exist.', 'error_code' => self::ERR_NO_RESPONSE_TABLE);
         }
         if (!($maxId = SurveyDynamic::model($iSurveyID)->getMaxId())) {
-            return array('status' => 'No Data, could not get max id.');
+            return array('status' => 'No Data, could not get max id.', 'error_code' => self::ERR_NO_DATA);
         }
         if (!empty($sLanguageCode) && !in_array($sLanguageCode, $survey->getAllLanguages())) {
-            return array('status' => 'Language code not found for this survey.');
+            return array('status' => 'Language code not found for this survey.', 'error_code' => self::ERR_INVALID_LANGUAGE);
         }
         if (is_array($aTokens)) {
             if (count($aTokens) == 0) {
-                return array('status' => 'No Data, empty tokens array parameter');
+                return array('status' => 'No Data, empty tokens array parameter', 'error_code' => self::ERR_INVALID_PARAMETERS);
             } else {
-                $aTokensQuoted = Array();
+                $aTokensQuoted = array();
                 foreach ($aTokens as $token) {
                     array_push($aTokensQuoted, App()->db->quoteValue("$token"));
                 }
@@ -3735,12 +4005,12 @@ class remotecontrol_handle
             }
         } else {
             if (!SurveyDynamic::model($iSurveyID)->findByAttributes(array('token' => $aTokens))) {
-                return array('status' => 'No Response found for Token');
+                return array('status' => 'No Response found for Token', 'error_code' => self::ERR_NOT_FOUND);
             }
             $tokenFilter = '=' . App()->db->quoteValue("$aTokens");
         }
         if (!Permission::model()->hasSurveyPermission($iSurveyID, 'responses', 'export')) {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
         if (empty($sLanguageCode)) {
             $sLanguageCode = $survey->language;
@@ -3757,13 +4027,15 @@ class remotecontrol_handle
         $oFormattingOptions->answerFormat = $sResponseType;
         $oFormattingOptions->output = 'file';
         $oExport = new ExportSurveyResultsService();
-        $sTableName = Yii::app()->db->tablePrefix . 'survey_' . $iSurveyID;
+        $sTableName = Yii::app()->db->tablePrefix . 'responses_' . $iSurveyID;
         $sTempFile = $oExport->exportResponses($iSurveyID, $sLanguageCode, $sDocumentType, $oFormattingOptions, "{$sTableName}.token" . $tokenFilter);
         return new BigFile($sTempFile, true, 'base64');
     }
 
     /**
      * Obtain all uploaded files for all responses
+     *
+     * Files are only read from the upload directory of the survey.
      *
      * @access public
      *
@@ -3772,27 +4044,29 @@ class remotecontrol_handle
      * @param string  $sToken       Response token
      * @param int     $responseId   Response ID
      *
-     * @return array On success: array containing all uploads of the specified response
-     *               On failure: array with error information
+     * @return array On success: array containing all uploads of the specified response.
+     *              On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_NO_RESPONSE_TABLE, ERR_NO_PERMISSION,
+     *              ERR_INVALID_PARAMETERS, ERR_NOT_FOUND.
      */
     public function get_uploaded_files($sSessionKey, $iSurveyID, $sToken, $responseId = null)
     {
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
 
         $iSurveyID = (int) $iSurveyID;
         $oSurvey = Survey::model()->findByPk($iSurveyID);
         if (!$oSurvey->hasResponsesTable) {
-            return array('status' => 'No Data, survey table does not exist.');
+            return array('status' => 'No Data, survey table does not exist.', 'error_code' => self::ERR_NO_RESPONSE_TABLE);
         }
 
         if (!Permission::model()->hasSurveyPermission($iSurveyID, 'responses', 'read')) {
-            return array('status' => 'No permission');
+            return array('status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION);
         }
 
         if (empty($responseId) and empty($sToken)) {
-            return ['status' => 'Invalid arguments: both Token and Reponse ID are empty'];
+            return ['status' => 'Invalid arguments: both Token and Response ID are empty', 'error_code' => self::ERR_INVALID_PARAMETERS];
         }
         $criteria = new CDbCriteria();
         if (!empty($responseId)) {
@@ -3803,16 +4077,17 @@ class remotecontrol_handle
         }
         $oResponses = Response::model($iSurveyID)->findAll($criteria);
         if (empty($oResponses)) {
-            return ['status' => 'Could not find response for given token or response id'];
+            return ['status' => 'Could not find response for given token or response id', 'error_code' => self::ERR_NOT_FOUND];
         }
 
         $uploaded_files = array();
         foreach ($oResponses as $key => $oResponse) {
             foreach ($oResponse->getFiles() as $aFile) {
-                $sFileRealName = Yii::app()->getConfig('uploaddir') . '/surveys/' . $iSurveyID . '/files/' . $aFile['filename'];
+                // The file name comes from the response data: Never allow a path
+                $sFileRealName = Yii::app()->getConfig('uploaddir') . '/surveys/' . $iSurveyID . '/files/' . basename((string) $aFile['filename']);
 
                 if (!file_exists($sFileRealName)) {
-                    return array('status' => 'Could not find uploaded files');
+                    return array('status' => 'Could not find uploaded files', 'error_code' => self::ERR_NOT_FOUND);
                 }
 
                 $uploaded_files[$aFile['filename']] = array(
@@ -3834,20 +4109,21 @@ class remotecontrol_handle
      * @param string $sessionKey Auth credentials
      * @param int $surveyId ID of the Survey
      * @param string $language (optional) language of the survey to use (default from Survey)
-     * @return array
+     * @return array On success: the fieldmap. On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION, ERR_INVALID_SURVEY, ERR_NO_PERMISSION, ERR_NO_DATA.
      */
     public function get_fieldmap($sessionKey, $surveyId, $language = null)
     {
         if (!$this->_checkSessionKey($sessionKey)) {
-            return ['status' => self::INVALID_SESSION_KEY];
+            return ['status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION];
         }
         $surveyId = (int) $surveyId;
         $survey = Survey::model()->findByPk($surveyId);
         if (!isset($survey)) {
-            return ['status' => 'Error: Invalid survey ID'];
+            return ['status' => 'Error: Invalid survey ID', 'error_code' => self::ERR_INVALID_SURVEY];
         }
         if (!Permission::model()->hasSurveyPermission($surveyId, 'surveycontent', 'read')) {
-            return ['status' => 'No permission'];
+            return ['status' => 'No permission', 'error_code' => self::ERR_NO_PERMISSION];
         }
         if (empty($language) || !in_array($language, $survey->allLanguages)) {
             $language = $survey->language;
@@ -3855,13 +4131,15 @@ class remotecontrol_handle
         // Get the fieldmap
         $fieldmap = createFieldMap($survey, 'full', false, false, $language);
         if (empty($fieldmap)) {
-            return ['status' => 'Can not obtain field map'];
+            return ['status' => 'Can not obtain field map', 'error_code' => self::ERR_NO_DATA];
         }
         return $fieldmap;
     }
 
     /**
      * Login with username and password
+     *
+     * On success the username set by the auth plugin is stored in $authenticatedUsername.
      *
      * @access protected
      * @param string $sUsername username
@@ -3887,6 +4165,7 @@ class remotecontrol_handle
             }
             return false;
         } else {
+            $this->authenticatedUsername = $identity->username;
             return true;
         }
     }
@@ -3953,24 +4232,28 @@ class remotecontrol_handle
      * @param int $sSessionKey
      * @param array $aParticipants
      * [[0] => ["email"=>"dummy-02222@limesurvey.com","firstname"=>"max","lastname"=>"mustermann"]]
-     * @param bool $update
-     * @return array with status
+     * A new participant can get its own participant_id, which must be a UUID.
+     * @param bool $update Whether existing participants are updated; they keep their owner
+     * @return array On success: array with 'ImportCount', 'UpdateCount' and 'InvalidParticipantIds' (participant IDs
+     *              that were not imported because they are not UUIDs). On failure: array with 'status' and 'error_code' keys.
+     *              Possible error codes: ERR_INVALID_SESSION.
      */
     public function cpd_importParticipants($sSessionKey, $participants, $update = false)
     {
         if (!$this->_checkSessionKey($sSessionKey)) {
-            return array('status' => self::INVALID_SESSION_KEY);
+            return array('status' => self::INVALID_SESSION_KEY, 'error_code' => self::ERR_INVALID_SESSION);
         }
 
         $aDefaultFields = array('participant_id', 'firstname', 'lastname', 'email', 'language', 'blacklisted');
         $aResponse = array(
             'ImportCount' => 0,
-            'UpdateCount' => 0
+            'UpdateCount' => 0,
+            'InvalidParticipantIds' => array()
         );
 
         $aAttributeRecords = ParticipantAttributeName::model()
-            ->with('participant_attribute_names_lang')
-            ->findAll();
+                                 ->with('participant_attribute_names_lang')
+                                 ->findAll();
 
         foreach ($participants as $participant) {
             $model = null;
@@ -3998,6 +4281,11 @@ class remotecontrol_handle
                 }
                 $model = new Participant();
                 if (isset($participant['participant_id'])) {
+                    // New participants need a UUID as participant ID
+                    if (!Participant::isValidParticipantId($participant['participant_id'])) {
+                        $aResponse['InvalidParticipantIds'][] = $participant['participant_id'];
+                        continue;
+                    }
                     $model->participant_id = $participant['participant_id'];
                 } else {
                     $model->participant_id = Participant::genUuid();
@@ -4016,10 +4304,11 @@ class remotecontrol_handle
             $model->lastname = $participant['lastname'];
             $model->email = $participant['email'];
             $model->language = $participant['language'] ?? 'en';
-            $model->owner_uid = Yii::app()->session['loginID'];
             $model->blacklisted = (isset($participant['blacklisted']) && $participant['blacklisted'] === 'Y') ? 'Y' : 'N';
 
             if ($scenario == 'insert') {
+                // Updating a participant must not take over its ownership
+                $model->owner_uid = Yii::app()->session['loginID'];
                 $model->created = date('Y-m-d H:i:s');
                 $model->created_by = Yii::app()->session['loginID'];
             } else {  // update
@@ -4065,7 +4354,7 @@ class remotecontrol_handle
             $aEmailAddresses = explode(';', (string) $sEmail);
             // Ignore additional email addresses
             $sEmailaddress = $aEmailAddresses[0];
-            if (!validateEmailAddress($sEmailaddress)) {
+            if (!LimeMailer::validateAddress($sEmailaddress)) {
                 return false;
             }
             return true;
@@ -4079,11 +4368,11 @@ class remotecontrol_handle
      * @param model $oModel : can be \Token or \Survey or anything else
      * @param \LSDbCriteria $oCriteria
      * @param array $aConditions conditions to limit the list, either as a
-     *              key => value if key is an integer : value is used as comparaison string : sample ['tid = 2']
+     *              key => value if key is an integer : value is used as comparison string : sample ['tid = 2']
      *              key=>value search value in column key  : sample ['tid' => '2']
      *              key=>array(operator,value[,value[...]]) using an operator : sample ['tid'=>['=','2']]
-     *                  Valid operators are  ['<', '>', '>=', '<=', '=', '<>', 'LIKE', 'IN']
-     *                  Only the IN operator allows for several values.
+     *                  Valid operators are  ['<', '>', '>=', '<=', '=', '<>', 'LIKE', 'IN', 'NOT IN']
+     *                  Only the IN and NOT IN operators allow for several values.
      *              All conditions are connected by AND.
      * @return null|string if string it's an error.
      */
@@ -4100,7 +4389,7 @@ class remotecontrol_handle
                 } catch (Exception $e) {
                     return $e->getMessage();
                 }
-                /* Associative element */
+            /* Associative element */
             } else {
                 try {
                     $oCriteria->addSafeStructuredSearchCondition($oModel, [$columnName => $valueOrTuple]);
